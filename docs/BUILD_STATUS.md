@@ -7,7 +7,8 @@
 - `server/` verified: `pnpm install`, `pnpm run typecheck`, api-server build, start, `GET /api/healthz` → `{"status":"ok"}`.
 - AI-update approval gate built (`docs/UPDATE_GATE.md`); unit tests: `pnpm test` (Jest, jest-expo preset).
 - Encrypted vault built (`docs/VAULT.md`): AES-256-GCM, per-profile key in Keychain/Keystore (device-only), gated migration from plaintext, encrypted-only backups, VaultChrome skin.
-- Not yet done: EAS project/`eas.json`, bundle IDs (pending owner confirmation), Google Drive sync (waiting on OAuth clients; hook in `services/sync/`).
+- Editions scaffolded (`docs/EDITIONS.md`): `app.config.ts` + `APP_EDITION`, bundle IDs `com.livhappierapps.craishpad` / `.private`, `eas.json` profiles for both editions, provider allowlist and Memory Machine/tab flags.
+- Not yet done: EAS project IDs, private repo/build, Google Drive sync (waiting on OAuth clients; hook in `services/sync/`).
 
 ## Needs a real-device test (iPhone 13, A17)
 

@@ -41,7 +41,7 @@ Residual risk: deleted storage may linger in flash until overwritten; this canno
 
 ## Editions and sync hook
 
-- `constants/edition.ts`: build-time `EDITION` (from `app.json` `extra.edition`, default `public`; unknown values throw) and read-only `FLAGS`. Edition is bound into storage names and every AAD. Bundle IDs are **not** set (pending the owner's confirmation).
+- `constants/edition.ts`: build-time `EDITION` (from `APP_EDITION` via `app.config.ts`, default `public`; unknown values throw) and read-only `FLAGS`. Edition is bound into storage names and every AAD. See `docs/EDITIONS.md`.
 - `services/sync/`: `SyncTarget` interface + `createSyncRegistry(flags)`. No targets are registered (Drive sync waits on Google OAuth clients); registering a target the edition disallows throws, and pushing with no targets is a no-op. Only already-encrypted blobs may be passed to a target.
 
 ## VaultChrome skin
