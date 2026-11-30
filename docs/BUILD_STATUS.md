@@ -1,21 +1,22 @@
 # Build Status
 
-## Current status
+## Current status (2026-11-30)
 
-The public GitHub repository has been created and is public. It contains a product handoff and an icon concept, but no app source yet.
-
-The current Replit project already contains its single permitted Expo mobile artifact for the original private app. Replit rejected creating a second mobile artifact in the same project. Continue this public app in a dedicated Replit project imported from this repository; do not replace or merge with the original private app.
+- The Expo app source now lives at the repo root (consolidated from the earlier companion-app repos; see `CONSOLIDATION.md`).
+- Verified on a clean install: `pnpm install`, `npx tsc --noEmit`, `npx expo-doctor` (21/21), `npx expo export --platform all` (ios, android, web bundles).
+- `server/` verified: `pnpm install`, `pnpm run typecheck`, api-server build, start, `GET /api/healthz` → `{"status":"ok"}`.
+- Not yet done: on-device testing (small iPhone + Android), EAS project/`eas.json`, and the mandatory AI-update approval gate described in `AGENTS.md`.
 
 ## Known integration blockers
 
-- Memory Machine uses user-scoped OAuth with PKCE S256, but its current OAuth client validation only accepts Grok/xAI. The service owner must register/support the CrAIshPad native client before the app can connect.
+- Memory Machine uses user-scoped OAuth with PKCE S256, but its current OAuth client validation only accepts Grok/xAI. The service owner must register/support the CrAIshPad native client (proposed callback `craishpad://oauth/callback`) before the app can connect.
 - The AIs and Ears public API documentation has not been provided.
 - Until those contracts are available, build local continuity and the model-provider connection independently; do not claim either service is live.
 
-## Initial implementation assumptions
+## Implementation assumptions
 
-- Expo + TypeScript.
+- Expo + TypeScript, Expo Router.
 - Local-first app data using AsyncStorage.
-- User-specific model key in SecureStore.
+- User-specific model key and Memory Machine token in SecureStore.
 - No app-owned shared provider secret, no user database, and no push notifications in the first build.
-- User-managed persona and memories; the app does not author a hidden persona prompt.
+- User-managed persona and memories; persona fields start empty and the app does not author a hidden persona prompt.

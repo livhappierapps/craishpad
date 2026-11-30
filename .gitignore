@@ -11,3 +11,27 @@ coverage/
 *.sqlite
 *.db
 .DS_Store
+expo-env.d.ts
+.metro-health-check*
+ios/
+android/
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Personal/local companion data — never commit
+persona*.json
+persona*.local.*
+*.persona.*
+memories*.json
+vault*.json
+*.vault.*
+conversation*.json
+chat-export*
+*crash-pad*backup*
+*craishpad*backup*
+local/
+private/

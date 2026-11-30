@@ -2,13 +2,13 @@
 
 ## Product
 
-Build a new **native Expo app** called **CrAIshPad** for a broad audience. It helps each user maintain their own AI companion’s conversation context, persona, and memories. This is not a personal app and must not contain the owner’s private context, custom prompt, conversations, credentials, or device data.
+Build a new **native Expo app** called **CrAIshPad** for a broad audience. It helps each user maintain their own AI companion’s conversation context, persona, and memories. It must not contain the owner’s private context, persona text, custom prompts, conversations, memories, credentials, or device data — not in files and not in Git history.
 
 ## Required boundaries
 
 - Native iOS/Android app only; do not substitute a web app.
 - Do not reuse the retired CrAIshPad web prototype.
-- Do not copy source files from the original private app. Implement this as a separate product.
+- Owner directive (2026-11-30): the related CrAIshPad repos were consolidated here as a scrubbed, squashed snapshot (see `docs/CONSOLIDATION.md`). Never import Git history or unscrubbed files from the private source repos.
 - The user controls persona text. Do not silently add personality instructions to it.
 - Do not claim the model runs continuously while the app is closed. Persist the thread and resume with relevant context after reopening.
 - Store user records on-device by default. Keep provider credentials in native secure storage and out of backups and source control.
@@ -16,10 +16,16 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 - Do not invent API routes or claim Memory Machine/AIs and Ears is connected without owner-published contracts.
 - No hidden review paths or attempts to bypass model-provider or app-store restrictions. Hold age-gated or explicit public features until actual store, market, and legal requirements are reviewed.
 
+## Hard gate: AI update approval (owner directive)
+
+- No change to the AI (persona, memories, system prompt, model/provider settings, or any other update that alters the companion) may be applied silently or automatically.
+- Before any such update, show the user a prompt box that states exactly what is changing, and require an explicit Accept or Reject. Reject leaves everything unchanged.
+- Status: required; not yet implemented in this snapshot.
+
 ## Product direction
 
 - Visual identity: dark graphite with neon purple, gold, cyan, and hot pink. Reserve fire-engine red for errors.
-- General-use experience: users create their own companion profile; do not ship a default personal prompt or personal facts.
+- General-use experience: users create their own companion profile; do not ship a default personal prompt, persona name, or personal facts. Persona fields start empty and are filled on the user’s device.
 - First useful release should cover chat, editable persona, saved memories, secure provider setup, and portable backup/restore.
 - Keep setup understandable to non-developers; no code editing should be required.
 
