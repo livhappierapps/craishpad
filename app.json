@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "CrAIshPad",
+    "slug": "craishpad",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/craishpad-native-icon.png",
+    "scheme": "craishpad",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false
+    },
+    "android": {},
+    "web": {
+      "favicon": "./assets/craishpad-native-icon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/craishpad-native-icon.png",
+          "backgroundColor": "#17181E",
+          "resizeMode": "contain",
+          "imageWidth": 200
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

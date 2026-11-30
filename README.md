@@ -1,19 +1,37 @@
 # CrAIshPad
 
-CrAIshPad is planned as a native companion app for people who want a familiar conversation, user-controlled persona, and persistent memories across sessions.
+CrAIshPad is a native companion app (Expo / React Native) for people who want a familiar conversation, a user-controlled persona, and persistent memories across sessions. Everything personal — persona text, memories, conversation, API keys — lives on the user's device, never in this repository.
 
-This public repository is the handoff for a **new native app**. It intentionally does not contain the retired web prototype or Leo’s private app source. The app code still needs to be built in a dedicated Replit project: this workspace already has its one allowed Expo mobile artifact.
+## Layout
 
-## Start here
+| Path | What it is |
+| --- | --- |
+| `app/`, `components/`, `constants/`, `data/`, `hooks/`, `services/` | Expo 57 + Expo Router app (Chat, Persona, Memories, Link, Backup tabs). Kept at the repo root so Expo/EAS need no monorepo config. |
+| `services/memoryMachine.ts` | Memory Machine continuity bridge (recent-context fetch + MCP memory search). Not live until the service owner registers this client. |
+| `assets/craishpad-native-icon.png` | App icon / splash. |
+| `server/` | Self-contained pnpm workspace: Express 5 API server (`artifacts/api-server`) plus shared libs (`lib/api-spec`, `lib/api-zod`, `lib/api-client-react`, `lib/db`) and `scripts/`. Rescued from Replit. Not needed by the app's first build. |
+| `docs/` | `BUILD_STATUS.md`, `CONSOLIDATION.md` (how this repo was assembled), `research/` (continuity/companion research + scraped sources), `sources/` (archived, scrubbed READMEs/notes from the consolidated repos). |
+| `AGENTS.md` | Product requirements and hard boundaries for coding agents. Read first. |
 
-1. Read [`AGENTS.md`](AGENTS.md) for product requirements and boundaries.
-2. Read [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for API availability and blocked integrations.
-3. Start a fresh Replit project from this repository, then scaffold the Expo app there.
+## App
 
-## Current repository contents
+```sh
+pnpm install
+pnpm start            # Expo dev server (Expo Go / dev client)
+pnpm typecheck
+npx expo export       # production JS bundles for ios/android/web
+```
 
-- `assets/craishpad-native-icon.png` — generated app icon concept.
-- `AGENTS.md` — product scope and implementation instructions for the next coding agent.
-- `docs/BUILD_STATUS.md` — current status and prerequisites.
+## Server
 
-No user conversations, private prompts, API keys, or app data belong in this repository.
+```sh
+cd server
+pnpm install
+pnpm run typecheck
+pnpm --filter @workspace/api-server run build
+PORT=5000 pnpm --filter @workspace/api-server run start   # GET /api/healthz -> {"status":"ok"}
+```
+
+`DATABASE_URL` is only required by `lib/db` (Drizzle/Postgres), which the current health-check server does not load.
+
+No user conversations, persona text, memories, API keys, or app data belong in this repository.
