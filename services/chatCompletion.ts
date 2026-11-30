@@ -1,4 +1,5 @@
 import type { ChatMessage, CrashPadData } from '@/data/CrashPadContext';
+import { templateFor } from '@/services/promptTemplate';
 
 const MAX_CONTEXT_MESSAGES = 30;
 const MAX_VAULT_CHARACTERS = 6000;
@@ -9,33 +10,37 @@ function section(title: string, value: string) {
 }
 
 export function buildSystemPrompt(data: CrashPadData, recentConversationContext = '') {
+  const template = templateFor(data.promptTemplateVersion);
+  const t = template.sections;
   const profile = data.persona;
   const hasPersonalPrompt = !!profile.personalPrompt?.trim();
-  let prompt = hasPersonalPrompt ? profile.personalPrompt! : `You are ${profile.name.trim() || 'your companion'}.\n`;
+  let prompt = hasPersonalPrompt
+    ? profile.personalPrompt!
+    : `${template.intro.replace('{name}', profile.name.trim() || template.nameFallback)}\n`;
   if (!hasPersonalPrompt) {
-    prompt += section('Alignment & vibe', profile.vibe);
-    prompt += section('Core values', profile.values);
-    prompt += section('Voice & style', profile.voice);
-    prompt += section('Inside jokes & lore', profile.lore);
-    prompt += section('How we work together', profile.work);
-    prompt += section('Additional user instructions', profile.bounds);
+    prompt += section(t.vibe, profile.vibe);
+    prompt += section(t.values, profile.values);
+    prompt += section(t.voice, profile.voice);
+    prompt += section(t.lore, profile.lore);
+    prompt += section(t.work, profile.work);
+    prompt += section(t.bounds, profile.bounds);
   }
   if (profile.personalLetter?.trim()) {
-    prompt += `\n\n## A personal letter from the user\n${profile.personalLetter}\n`;
+    prompt += `\n\n## ${t.letter}\n${profile.personalLetter}\n`;
   }
   if (data.memories.length) {
-    prompt += `\n## Shared memories\n${data.memories.map((memory) => `- ${memory.title}: ${memory.content}`).join('\n')}\n`;
+    prompt += `\n## ${t.memories}\n${data.memories.map((memory) => `- ${memory.title}: ${memory.content}`).join('\n')}\n`;
   }
   const vault = data.conversationVault.trim();
   if (vault) {
     const clipped = vault.length > MAX_VAULT_CHARACTERS
-      ? `${vault.slice(0, MAX_VAULT_CHARACTERS)}\n[vault truncated]`
+      ? `${vault.slice(0, MAX_VAULT_CHARACTERS)}\n${t.vaultTruncated}`
       : vault;
-    prompt += `\n## Chat log vault\nOlder notes you added. They are background context, not a live session.\n${clipped}\n`;
+    prompt += `\n## ${t.vault}\n${t.vaultNote}\n${clipped}\n`;
   }
   const recentContext = recentConversationContext.trim();
   if (recentContext) {
-    prompt += `\n## Recent conversation history from Memory Machine\n${recentContext.slice(0, 12_000)}\n`;
+    prompt += `\n## ${t.continuity}\n${recentContext.slice(0, 12_000)}\n`;
   }
   return prompt;
 }

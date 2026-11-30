@@ -5,7 +5,8 @@
 - The Expo app source now lives at the repo root (consolidated from the earlier companion-app repos; see `CONSOLIDATION.md`).
 - Verified on a clean install: `pnpm install`, `npx tsc --noEmit`, `npx expo-doctor` (21/21), `npx expo export --platform all` (ios, android, web bundles).
 - `server/` verified: `pnpm install`, `pnpm run typecheck`, api-server build, start, `GET /api/healthz` → `{"status":"ok"}`.
-- Not yet done: on-device testing (small iPhone + Android), EAS project/`eas.json`, and the mandatory AI-update approval gate described in `AGENTS.md`.
+- AI-update approval gate built (`docs/UPDATE_GATE.md`); unit tests: `pnpm test` (Jest, jest-expo preset).
+- Not yet done: on-device testing (small iPhone + Android), EAS project/`eas.json`, and the encrypted vault (`stageUpdate/accept/reject` is the API it will call).
 
 ## Known integration blockers
 
