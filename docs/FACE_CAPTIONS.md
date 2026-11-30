@@ -8,6 +8,11 @@ Status: built (2026-11-30), v1. Captions are an accessibility feature first: the
 - The face is **never sent to the model** (a test checks the chat code never touches it).
 - Setting, changing or removing the face or any mood photo goes through the approval gate (`appearance` target) with **before/after thumbnails**. Mood photos are batched: pick several, then one "Review N face changes" prompt.
 
+## Backups and Clear data
+- Encrypted `.cpbackup` exports include the face and mood photos inside the ciphertext (payload `avatars`; the envelope is unchanged, so edition rules still apply).
+- Restore re-validates every photo (known slot, real JPEG, ≤ 300 KB, hash recomputed) and stages companion data **and** faces as one gated restore prompt with before/after thumbnails; the face set becomes exactly the backup's. Backups without a face section leave faces alone.
+- Clear data removes companion data and every face/mood photo in one gated prompt (thumbnails shown as removed).
+
 ## Streaming + captions
 - `services/chatStream.ts`: OpenAI-compatible SSE (`stream: true`) via `expo/fetch`, same provider allowlist and key redaction as before. Partial text is kept on errors or Stop; it is saved marked "(Reply stopped before it finished.)", never completed by guesswork.
 - `hooks/useCaptionSession.ts` + `services/captions/`: states `idle → streaming ⇄ speaking → pending → done → idle` (muted: `streaming → pending`). UI updates are coalesced every 50 ms; only whole words are shown while streaming (no half-emoji). `pending` = unread caption, cleared by "Done reading" or the next message. Backgrounding mid-reply stops the stream and audio and keeps the text.
@@ -27,6 +32,5 @@ Status: built (2026-11-30), v1. Captions are an accessibility feature first: the
 Face ring and caption border: turquoise + neon pink. Caret, unread dot and "Jump to latest": gold + purple. Red only for errors.
 
 ## Not done / follow-ups
-- Faces are not yet included in encrypted backups (backups carry companion data only); "Clear data" does not remove faces (remove them in Persona).
 - iOS word-level highlight (`onBoundary`) and speech rate/voice settings.
 - Open product choices: default reactions on/off, whether an interrupted partial should auto-save (currently yes, marked), whether the idle dock should show a top-bar face chip (currently hidden when idle).

@@ -36,7 +36,8 @@ import {
   searchMemories,
 } from '@/services/memoryMachine';
 import { VaultDecryptError } from '@/services/vault/aead';
-import { BackupError, decryptBackup, encryptBackup } from '@/services/vault/backupCrypto';
+import { BackupError, decryptBackupContents, encryptBackup } from '@/services/vault/backupCrypto';
+import { avatarChangeRows, removeAllAvatars, replaceAllAvatars, type AvatarChanges } from '@/services/avatar/changes';
 import { KeyManager, WrongPasscodeError } from '@/services/vault/keys';
 import {
   detectLegacy,
@@ -49,7 +50,6 @@ import { asyncKV, nativeRandom, secureKV, vaultSupported } from '@/services/vaul
 import { VaultStore } from '@/services/vault/store';
 import {
   AVATAR_SLOTS,
-  avatarUri,
   isAvatarImage,
   type AvatarImage,
   type AvatarSet,
@@ -72,7 +72,9 @@ export type AiUpdatePayload =
   | { kind: 'memoryMachine'; url: string; token: string | null; clearToken: boolean }
   | { kind: 'turnContext'; text: string }
   | { kind: 'migration' }
-  | { kind: 'avatar'; changes: Partial<Record<AvatarSlot, AvatarImage | null>> };
+  | { kind: 'avatar'; changes: Partial<Record<AvatarSlot, AvatarImage | null>> }
+  /** Restore / Clear data: companion data and faces in one decision. */
+  | { kind: 'dataAndAvatars'; next: Partial<CrashPadData>; avatars: Partial<Record<AvatarSlot, AvatarImage | null>> };
 
 /** Display/voice preferences. Not AI state, so they are saved directly (encrypted). */
 export interface AppearancePrefs {
@@ -99,18 +101,7 @@ function isAppearancePrefs(value: unknown): value is AppearancePrefs {
   return ['reactions', 'speakReplies', 'speakWithScreenReader', 'showToneLabel'].every((key) => typeof v[key] === 'boolean');
 }
 
-export const AVATAR_SLOT_LABELS: Record<AvatarSlot, string> = {
-  primary: 'Main face',
-  enthusiastic: 'Mood › Enthusiastic',
-  playful: 'Mood › Playful',
-  serious: 'Mood › Serious',
-  concerned: 'Mood › Concerned',
-  sad: 'Mood › Sad',
-};
-
-function describeImage(image: AvatarImage | undefined | null) {
-  return image ? `Photo ${image.width}×${image.height}, ${Math.max(1, Math.round(image.bytes / 1024))} KB` : '';
-}
+export { AVATAR_SLOT_LABELS } from '@/services/avatar/changes';
 
 export type AiPendingUpdate = PendingUpdate<AiUpdatePayload>;
 
@@ -485,6 +476,30 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     const payload = update.payload;
     const store = storeRef.current;
     if (!store || !loadedRef.current) return false;
+    const writeAvatars = async (changes: AvatarChanges) => {
+      const next: AvatarSet = { ...avatarsRef.current };
+      try {
+        for (const slot of AVATAR_SLOTS) {
+          if (!(slot in changes)) continue;
+          const image = changes[slot];
+          if (image) {
+            await store.write(`avatar.${slot}`, image);
+            next[slot] = image;
+          } else {
+            await store.remove(`avatar.${slot}`);
+            delete next[slot];
+          }
+        }
+        return true;
+      } catch (cause) {
+        setError('The face photos could not be saved. Nothing else was changed.');
+        log.error('avatar.save_failed', { error: cause });
+        return false;
+      } finally {
+        avatarsRef.current = next;
+        setAvatars(next);
+      }
+    };
     switch (payload.kind) {
       case 'data':
         return persist((current) => ({ ...current, ...payload.next }));
@@ -548,28 +563,13 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       }
       case 'avatar': {
         if (migrationPendingRef.current) return false;
-        const next: AvatarSet = { ...avatarsRef.current };
-        try {
-          for (const slot of AVATAR_SLOTS) {
-            if (!(slot in payload.changes)) continue;
-            const image = payload.changes[slot];
-            if (image) {
-              await store.write(`avatar.${slot}`, image);
-              next[slot] = image;
-            } else {
-              await store.remove(`avatar.${slot}`);
-              delete next[slot];
-            }
-          }
-          return true;
-        } catch (cause) {
-          setError('The face could not be saved. Nothing else was changed.');
-          log.error('avatar.save_failed', { error: cause });
-          return false;
-        } finally {
-          avatarsRef.current = next;
-          setAvatars(next);
-        }
+        return writeAvatars(payload.changes);
+      }
+      case 'dataAndAvatars': {
+        if (migrationPendingRef.current) return false;
+        // Faces first: if they fail, the companion data is left unchanged.
+        if (!await writeAvatars(payload.avatars)) return false;
+        return persist((current) => ({ ...current, ...payload.next }));
       }
       default:
         return false;
@@ -589,6 +589,11 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         return fingerprint(migrationPendingRef.current);
       case 'avatar':
         return fingerprint(Object.keys(payload.changes).map((slot) => avatarsRef.current[slot as AvatarSlot]?.hash ?? null));
+      case 'dataAndAvatars':
+        return fingerprint([
+          Object.keys(payload.next).map((key) => currentRef.current[key as keyof CrashPadData]),
+          Object.keys(payload.avatars).map((slot) => avatarsRef.current[slot as AvatarSlot]?.hash ?? null),
+        ]);
       default:
         return 'ephemeral';
     }
@@ -648,27 +653,21 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   const proposeAvatarChanges = useCallback(
     (changes: Partial<Record<AvatarSlot, AvatarImage | null>>) => {
-      const rows: FieldChange[] = [];
-      const effective: Partial<Record<AvatarSlot, AvatarImage | null>> = {};
-      for (const slot of AVATAR_SLOTS) {
-        if (!(slot in changes)) continue;
-        const before = avatarsRef.current[slot];
-        const after = changes[slot] ?? null;
-        if ((before?.hash ?? null) === (after?.hash ?? null)) continue;
-        effective[slot] = after;
-        rows.push({
-          path: `appearance.${slot}`,
-          label: AVATAR_SLOT_LABELS[slot],
-          kind: !before ? 'added' : !after ? 'removed' : 'changed',
-          before: describeImage(before),
-          after: describeImage(after),
-          beforeMedia: before ? { kind: 'image', uri: avatarUri(before), hash: before.hash } : undefined,
-          afterMedia: after ? { kind: 'image', uri: avatarUri(after), hash: after.hash } : undefined,
-        });
-      }
+      const { rows, effective } = avatarChangeRows(avatarsRef.current, changes);
       return propose('user', 'appearance', rows, { kind: 'avatar', changes: effective });
     },
     [propose],
+  );
+
+  /** Companion data + faces as one gated decision (restore, Clear data). */
+  const proposeDataAndAvatars = useCallback(
+    (source: UpdateSource, next: Partial<CrashPadData>, avatarChanges: AvatarChanges | null, title: string) => {
+      if (!avatarChanges) return proposeData(source, 'everything', next, title);
+      const { rows, effective } = avatarChangeRows(avatarsRef.current, avatarChanges);
+      const changes = [...diffState(currentRef.current, next), ...rows];
+      return propose(source, 'everything', changes, { kind: 'dataAndAvatars', next, avatars: effective }, title);
+    },
+    [propose, proposeData],
   );
 
   const saveAppearancePrefs = useCallback(async (prefs: AppearancePrefs) => {
@@ -941,35 +940,37 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     }
   }, [memoryMachineUrl, readMemoryMachineToken, propose]);
 
-  const replaceData = useCallback(
-    (next: CrashPadData) => {
+  /** Restore. `avatars` null = the backup has no face section; faces are left alone. */
+  const restoreBackup = useCallback(
+    (next: CrashPadData, avatars: AvatarSet | null) => {
       if (migrationPendingRef.current) {
         setError('Move your data into the encrypted vault first (Vault tab).');
         return Promise.resolve(false);
       }
-      return proposeData('restore', 'everything', { ...next }, 'Restore a backup');
+      return proposeDataAndAvatars('restore', { ...next }, avatars ? replaceAllAvatars(avatars) : null, 'Restore a backup');
     },
-    [proposeData],
+    [proposeDataAndAvatars],
   );
+  const replaceData = useCallback((next: CrashPadData) => restoreBackup(next, null), [restoreBackup]);
   const clearData = useCallback(
-    () => proposeData('user', 'everything', { ...emptyCrashPadData, continuityContext: '' }, 'Clear all saved companion data'),
-    [proposeData],
+    () => proposeDataAndAvatars('user', { ...emptyCrashPadData, continuityContext: '' }, removeAllAvatars(), 'Clear all saved companion data and face photos'),
+    [proposeDataAndAvatars],
   );
 
   const exportEncryptedBackup = useCallback(
-    (passphrase: string) => encryptBackup(currentRef.current, passphrase, { edition: EDITION, random: nativeRandom }),
+    (passphrase: string) => encryptBackup(currentRef.current, passphrase, { edition: EDITION, random: nativeRandom, avatars: avatarsRef.current }),
     [],
   );
 
   const importEncryptedBackup = useCallback(async (text: string, passphrase: string) => {
     try {
-      const imported = await decryptBackup(text, passphrase, { edition: EDITION });
-      return replaceData(imported);
+      const imported = await decryptBackupContents(text, passphrase, { edition: EDITION });
+      return restoreBackup(imported.data, imported.avatars);
     } catch (cause) {
       setError(cause instanceof BackupError ? cause.message : 'The backup could not be imported.');
       return false;
     }
-  }, [replaceData]);
+  }, [restoreBackup]);
 
   /** Older unencrypted v1 JSON backups (from earlier builds). Import is gated like any restore. */
   const importLegacyBackupText = useCallback(async (text: string) => {
