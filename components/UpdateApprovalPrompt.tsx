@@ -5,6 +5,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCrashPad, type AiPendingUpdate } from '@/data/CrashPadContext';
 import { useColors } from '@/hooks/useColors';
 import type { FieldChange, UpdateSource } from '@/services/updateGate/types';
+import { ChromePanel } from '@/components/VaultChrome';
+import { vaultChrome } from '@/constants/vaultChrome';
+
+/** Vault flows (migration, restore/import) use the VaultChrome skin. */
+export function isVaultFlow(update: { source: UpdateSource; target: string }) {
+  return update.source === 'migration' || update.source === 'restore' || update.target === 'vault';
+}
 
 /*
  * Theme rule: neon pink is always paired with turquoise, purple always with gold.
@@ -25,10 +32,12 @@ const KIND_LABELS: Record<FieldChange['kind'], string> = {
   changed: 'CHANGED',
 };
 
-function ChangeRow({ change }: { change: FieldChange }) {
+function ChangeRow({ change, vault = false }: { change: FieldChange; vault?: boolean }) {
   const colors = useColors();
   return (
-    <View style={[styles.change, { borderColor: colors.border, backgroundColor: colors.surfaceRaised }]} testID={`change-${change.path}`}>
+    <View style={[styles.change, vault
+      ? { borderColor: vaultChrome.steel600, backgroundColor: vaultChrome.steel900 }
+      : { borderColor: colors.border, backgroundColor: colors.surfaceRaised }]} testID={`change-${change.path}`}>
       <View style={styles.changeHeader}>
         <Text style={[styles.changeLabel, { color: colors.foreground }]}>{change.label}</Text>
         <Text style={[styles.kind, { color: colors.gold, borderColor: colors.purple }]}>{KIND_LABELS[change.kind]}</Text>
@@ -65,11 +74,12 @@ export function UpdateApprovalPrompt({
   busy: boolean;
 }) {
   const colors = useColors();
+  const vault = isVaultFlow(update);
   return (
     <Modal visible animationType="fade" transparent onRequestClose={onDismiss} testID="update-approval-modal">
       <View style={[styles.backdrop, { backgroundColor: 'rgba(8,8,12,0.86)' }]}>
         <SafeAreaView style={styles.safe}>
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.purple }]}>
+          <Card vault={vault}>
             <View style={styles.top}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.eyebrow, { color: colors.gold }]}>
@@ -95,7 +105,7 @@ export function UpdateApprovalPrompt({
               Nothing changes unless you tap Accept. Reject or closing this box discards the update.
             </Text>
             <ScrollView style={styles.list} contentContainerStyle={{ gap: 10 }}>
-              {update.changes.map((change) => <ChangeRow key={change.path} change={change} />)}
+              {update.changes.map((change) => <ChangeRow key={change.path} change={change} vault={vault} />)}
             </ScrollView>
             <View style={styles.actions}>
               <Pressable
@@ -122,11 +132,17 @@ export function UpdateApprovalPrompt({
                 <Text style={[styles.buttonText, { color: colors.gold }]}>{busy ? 'Applying…' : 'Accept'}</Text>
               </Pressable>
             </View>
-          </View>
+          </Card>
         </SafeAreaView>
       </View>
     </Modal>
   );
+}
+
+function Card({ vault, children }: { vault: boolean; children: React.ReactNode }) {
+  const colors = useColors();
+  if (vault) return <ChromePanel sheen style={{ maxHeight: '100%' }} testID="update-approval-vault-skin">{children}</ChromePanel>;
+  return <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.purple }]}>{children}</View>;
 }
 
 /** Mounted once at the app root. Shows the oldest pending update; nothing applies without Accept. */
