@@ -10,6 +10,8 @@
 - Editions scaffolded (`docs/EDITIONS.md`): `app.config.ts` + `APP_EDITION`, bundle IDs `com.livhappierapps.craishpad` / `.private`, `eas.json` profiles for both editions, provider allowlist and Memory Machine/tab flags.
 - Not yet done: EAS project IDs, private repo/build, Google Drive sync (waiting on OAuth clients; hook in `services/sync/`).
 
+- AI face + live captions built (`docs/FACE_CAPTIONS.md`): encrypted face photos via the gate, SSE streaming, caption dock, sentence TTS, optional reactions.
+
 ## Needs a real-device test (iPhone 13, A17)
 
 - Face ID / fingerprint / device-passcode unlock, cancel, and a device with no screen lock.
@@ -34,3 +36,8 @@
 - User-specific model key and Memory Machine token in SecureStore.
 - No app-owned shared provider secret, no user database, and no push notifications in the first build.
 - User-managed persona and memories; persona fields start empty and the app does not author a hidden persona prompt.
+- Face: photo picker + square crop on both phones, HEIC from iPhone → JPEG, 8 MB refusal, gate thumbnails, mood-photo batch review, face hidden by the privacy overlay.
+- Streaming: `expo/fetch` SSE with the real xAI endpoint on both phones; Stop mid-reply; airplane mode mid-stream (partial kept); backgrounding mid-reply.
+- Captions: font scale 1.0–2.0, landscape, small screens; Jump to latest; RTL.
+- Speech: expo-speech voices on both phones, sentence queue timing, toggling off mid-reply; VoiceOver/TalkBack with speech off (sentence announcements, no double read) and on.
+- Reactions: tone feel on real replies (serious topics must not bounce), Reduce Motion on/off, battery/frame rate on the A17 during long replies.

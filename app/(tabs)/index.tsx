@@ -17,7 +17,10 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice, LocalNotice, NeonButton, Page } from '@/components/CrashPadUI';
 import { useCrashPad, type ChatMessage, type PendingChatReply } from '@/data/CrashPadContext';
-import { buildSystemPrompt, requestChatCompletion } from '@/services/chatCompletion';
+import { buildSystemPrompt } from '@/services/chatCompletion';
+import { AppearanceDock } from '@/components/appearance/AppearanceDock';
+import { useCaptionSession } from '@/hooks/useCaptionSession';
+import { useScreenReader } from '@/hooks/useScreenReader';
 import { useColors } from '@/hooks/useColors';
 
 function MessageBubble({
@@ -76,7 +79,17 @@ export default function ChatScreen() {
     memoryMachineError,
     syncContinuityContext,
     searchMemoryMachineForTurn,
+    avatars,
+    appearancePrefs,
   } = useCrashPad();
+  const screenReader = useScreenReader();
+  // One voice at a time: with a screen reader on, the app only speaks if the user opted in.
+  const speakReplies = appearancePrefs.speakReplies && (!screenReader || appearancePrefs.speakWithScreenReader);
+  const captions = useCaptionSession({
+    speak: speakReplies,
+    announce: screenReader && !speakReplies,
+    reactions: appearancePrefs.reactions,
+  });
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
@@ -119,6 +132,7 @@ export default function ChatScreen() {
     if (!linked) return;
 
     Keyboard.dismiss();
+    if (captions.session.state === 'pending') captions.markRead();
     setBusy(true);
     setRequestError('');
     const localSave = await addMessage('user', content);
@@ -147,13 +161,18 @@ export default function ChatScreen() {
       const modelContext = [recentMemoryContext, memorySearchContext]
         .filter(Boolean)
         .join('\n\n--- Memory search results ---\n\n');
-      const reply = await requestChatCompletion({
+      const outcome = await captions.start({
         apiBase: data.provider.apiBase,
         model: data.provider.model,
         apiKey,
         systemPrompt: buildSystemPrompt(data, modelContext),
         messages: [...data.messages, outgoing],
       });
+      if (outcome.error) setRequestError(outcome.error);
+      const received = outcome.text.trim();
+      if (!received) return;
+      // Partial replies (stopped or cut off) are kept, marked, never completed by guesswork.
+      const reply = outcome.interrupted || outcome.error ? `${received}\n\n(Reply stopped before it finished.)` : received;
       const replyId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
       const replyCreatedAt = new Date().toISOString();
       const savedReply = await addMessage('companion', reply, replyId, replyCreatedAt);
@@ -260,12 +279,25 @@ export default function ChatScreen() {
           />
         )}
 
-        {busy ? (
+        {busy && captions.session.state === 'idle' ? (
           <View style={[styles.thinking, { borderColor: colors.border }]}>
             <ActivityIndicator color={colors.purple} size="small" />
             <Text style={[styles.thinkingText, { color: colors.purple }]}>{data.persona.name || 'Companion'} is replying…</Text>
           </View>
         ) : null}
+
+        <AppearanceDock
+          avatars={avatars}
+          name={data.persona.name}
+          session={captions.session}
+          text={captions.text}
+          tone={captions.tone}
+          reactions={appearancePrefs.reactions}
+          showTone={appearancePrefs.showToneLabel}
+          speakingSentence={captions.speakingSentence}
+          onDismiss={captions.markRead}
+          onStop={captions.interrupt}
+        />
 
         {!linked ? (
           <View style={[styles.linkPrompt, { borderColor: colors.border }]}>

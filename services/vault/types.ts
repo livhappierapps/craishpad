@@ -13,5 +13,12 @@ export interface SecureKeyStore {
   deleteItem(key: string): Promise<void>;
 }
 
-export type VaultRecord = 'data' | 'pendingReply' | 'settings' | 'audit';
+export type VaultRecord =
+  | 'data'
+  | 'pendingReply'
+  | 'settings'
+  | 'audit'
+  | 'appearancePrefs'
+  /** One record per face image so a text edit never rewrites image bytes. */
+  | `avatar.${'primary' | 'enthusiastic' | 'playful' | 'serious' | 'concerned' | 'sad'}`;
 export type UnlockMode = 'device' | 'passcode';

@@ -47,6 +47,14 @@ import {
 } from '@/services/vault/migrate';
 import { asyncKV, nativeRandom, secureKV, vaultSupported } from '@/services/vault/platform';
 import { VaultStore } from '@/services/vault/store';
+import {
+  AVATAR_SLOTS,
+  avatarUri,
+  isAvatarImage,
+  type AvatarImage,
+  type AvatarSet,
+  type AvatarSlot,
+} from '@/services/avatar/image';
 import type { UnlockMode } from '@/services/vault/types';
 
 export * from '@/data/schema';
@@ -63,7 +71,46 @@ export type AiUpdatePayload =
   | { kind: 'apiKey'; value: string }
   | { kind: 'memoryMachine'; url: string; token: string | null; clearToken: boolean }
   | { kind: 'turnContext'; text: string }
-  | { kind: 'migration' };
+  | { kind: 'migration' }
+  | { kind: 'avatar'; changes: Partial<Record<AvatarSlot, AvatarImage | null>> };
+
+/** Display/voice preferences. Not AI state, so they are saved directly (encrypted). */
+export interface AppearancePrefs {
+  /** Optional face reactions driven by an on-device tone heuristic. */
+  reactions: boolean;
+  /** Speak replies aloud (sentence by sentence). Captions always show. */
+  speakReplies: boolean;
+  /** Also speak when VoiceOver/TalkBack is running (off: avoids two voices). */
+  speakWithScreenReader: boolean;
+  /** Show the tone label on the caption bubble. */
+  showToneLabel: boolean;
+}
+
+export const DEFAULT_APPEARANCE_PREFS: AppearancePrefs = {
+  reactions: true,
+  speakReplies: false,
+  speakWithScreenReader: false,
+  showToneLabel: false,
+};
+
+function isAppearancePrefs(value: unknown): value is AppearancePrefs {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return ['reactions', 'speakReplies', 'speakWithScreenReader', 'showToneLabel'].every((key) => typeof v[key] === 'boolean');
+}
+
+export const AVATAR_SLOT_LABELS: Record<AvatarSlot, string> = {
+  primary: 'Main face',
+  enthusiastic: 'Mood › Enthusiastic',
+  playful: 'Mood › Playful',
+  serious: 'Mood › Serious',
+  concerned: 'Mood › Concerned',
+  sad: 'Mood › Sad',
+};
+
+function describeImage(image: AvatarImage | undefined | null) {
+  return image ? `Photo ${image.width}×${image.height}, ${Math.max(1, Math.round(image.bytes / 1024))} KB` : '';
+}
 
 export type AiPendingUpdate = PendingUpdate<AiUpdatePayload>;
 
@@ -123,6 +170,12 @@ interface CrashPadContextValue {
   clearApiKey: () => Promise<boolean>;
   replaceData: (next: CrashPadData) => Promise<boolean>;
   clearData: () => Promise<boolean>;
+  /** Face images (decrypted in memory only while unlocked). */
+  avatars: AvatarSet;
+  /** Stage one batched, gated change for any number of face slots (null removes). */
+  proposeAvatarChanges: (changes: Partial<Record<AvatarSlot, AvatarImage | null>>) => Promise<boolean>;
+  appearancePrefs: AppearancePrefs;
+  saveAppearancePrefs: (prefs: AppearancePrefs) => Promise<boolean>;
 }
 
 const CrashPadContext = createContext<CrashPadContextValue | null>(null);
@@ -144,6 +197,7 @@ const TARGET_TITLES: Record<UpdateTarget, string> = {
   messages: 'Change the chat thread',
   everything: 'Replace all companion data',
   vault: 'Move your data into the encrypted vault',
+  appearance: 'Change the companion’s face',
 };
 
 function pick(data: CrashPadData, keys: readonly (keyof CrashPadData)[]) {
@@ -169,6 +223,9 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const [migrationPending, setMigrationPending] = useState(false);
+  const [avatars, setAvatars] = useState<AvatarSet>({});
+  const [appearancePrefs, setAppearancePrefs] = useState<AppearancePrefs>(DEFAULT_APPEARANCE_PREFS);
+  const avatarsRef = useRef<AvatarSet>({});
   const currentRef = useRef<CrashPadData>(emptyCrashPadData);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const loadedRef = useRef(false);
@@ -191,6 +248,9 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     setHasMemoryMachineToken(false);
     secretsRef.current = { apiKey: '', memoryMachineUrl: '', hasMemoryMachineToken: false };
     settingsRef.current = { memoryMachineUrl: '' };
+    avatarsRef.current = {};
+    setAvatars({});
+    setAppearancePrefs(DEFAULT_APPEARANCE_PREFS);
   }, []);
 
   /** Decrypts the vault into memory after a successful unlock. */
@@ -205,6 +265,15 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       const saved = await store.read<CrashPadData>('data');
       const savedPending = await store.read<PendingChatReply>('pendingReply');
       const settings = (await store.read<VaultSettings>('settings')) ?? { memoryMachineUrl: '' };
+      const loadedAvatars: AvatarSet = {};
+      for (const slot of AVATAR_SLOTS) {
+        const image = await store.read<AvatarImage>(`avatar.${slot}`).catch(() => null);
+        if (isAvatarImage(image)) loadedAvatars[slot] = image;
+      }
+      const prefs = await store.read<AppearancePrefs>('appearancePrefs').catch(() => null);
+      avatarsRef.current = loadedAvatars;
+      setAvatars(loadedAvatars);
+      setAppearancePrefs(isAppearancePrefs(prefs) ? prefs : DEFAULT_APPEARANCE_PREFS);
       const pendingMigration = !!legacy;
       // While migration is pending the old data is shown read-only; nothing can be saved.
       const visible = pendingMigration && !saved ? legacy?.data ?? emptyCrashPadData : saved ?? emptyCrashPadData;
@@ -477,6 +546,31 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
           return false;
         }
       }
+      case 'avatar': {
+        if (migrationPendingRef.current) return false;
+        const next: AvatarSet = { ...avatarsRef.current };
+        try {
+          for (const slot of AVATAR_SLOTS) {
+            if (!(slot in payload.changes)) continue;
+            const image = payload.changes[slot];
+            if (image) {
+              await store.write(`avatar.${slot}`, image);
+              next[slot] = image;
+            } else {
+              await store.remove(`avatar.${slot}`);
+              delete next[slot];
+            }
+          }
+          return true;
+        } catch (cause) {
+          setError('The face could not be saved. Nothing else was changed.');
+          log.error('avatar.save_failed', { error: cause });
+          return false;
+        } finally {
+          avatarsRef.current = next;
+          setAvatars(next);
+        }
+      }
       default:
         return false;
     }
@@ -493,6 +587,8 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         return fingerprint([secretsRef.current.memoryMachineUrl, secretsRef.current.hasMemoryMachineToken]);
       case 'migration':
         return fingerprint(migrationPendingRef.current);
+      case 'avatar':
+        return fingerprint(Object.keys(payload.changes).map((slot) => avatarsRef.current[slot as AvatarSlot]?.hash ?? null));
       default:
         return 'ephemeral';
     }
@@ -549,6 +645,44 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     },
     [propose],
   );
+
+  const proposeAvatarChanges = useCallback(
+    (changes: Partial<Record<AvatarSlot, AvatarImage | null>>) => {
+      const rows: FieldChange[] = [];
+      const effective: Partial<Record<AvatarSlot, AvatarImage | null>> = {};
+      for (const slot of AVATAR_SLOTS) {
+        if (!(slot in changes)) continue;
+        const before = avatarsRef.current[slot];
+        const after = changes[slot] ?? null;
+        if ((before?.hash ?? null) === (after?.hash ?? null)) continue;
+        effective[slot] = after;
+        rows.push({
+          path: `appearance.${slot}`,
+          label: AVATAR_SLOT_LABELS[slot],
+          kind: !before ? 'added' : !after ? 'removed' : 'changed',
+          before: describeImage(before),
+          after: describeImage(after),
+          beforeMedia: before ? { kind: 'image', uri: avatarUri(before), hash: before.hash } : undefined,
+          afterMedia: after ? { kind: 'image', uri: avatarUri(after), hash: after.hash } : undefined,
+        });
+      }
+      return propose('user', 'appearance', rows, { kind: 'avatar', changes: effective });
+    },
+    [propose],
+  );
+
+  const saveAppearancePrefs = useCallback(async (prefs: AppearancePrefs) => {
+    const store = storeRef.current;
+    if (!store || !loadedRef.current) return false;
+    try {
+      await store.write('appearancePrefs', prefs);
+      setAppearancePrefs(prefs);
+      return true;
+    } catch {
+      setError('Appearance settings could not be saved.');
+      return false;
+    }
+  }, []);
 
   const acceptUpdate = useCallback(async (id: string) => {
     const decision = await gate.accept(id);
@@ -898,6 +1032,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       clearApiKey,
       replaceData,
       clearData,
+      avatars,
+      proposeAvatarChanges,
+      appearancePrefs,
+      saveAppearancePrefs,
     }),
     [
       data, pendingReply, isLoading, error, credentialError, apiKey, memoryMachineUrl, hasMemoryMachineToken,
@@ -907,7 +1045,8 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       clearGateNotice, saveMemoryMachineConnection, clearMemoryMachineToken, testMemoryMachineConnection,
       syncContinuityContext, searchMemoryMachineForTurn, addMessage, savePendingReply, clearPendingReply,
       deleteMessage, saveMemory, toggleMemoryPin, deleteMemory, savePersona, saveProvider, saveConversationVault,
-      saveApiKey, clearApiKey, replaceData, clearData,
+      saveApiKey, clearApiKey, replaceData, clearData, avatars, proposeAvatarChanges, appearancePrefs,
+      saveAppearancePrefs,
     ],
   );
 
