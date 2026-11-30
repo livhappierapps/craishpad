@@ -35,3 +35,7 @@ chat-export*
 *craishpad*backup*
 local/
 private/
+
+# Vault artifacts — never commit (even encrypted)
+*.cpbackup
+*.cpvault

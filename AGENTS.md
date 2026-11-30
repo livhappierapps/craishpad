@@ -25,6 +25,13 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 - Any new feature that changes AI state (including companion-proposed edits, sync, restore, migrations, and prompt-template changes) must stage an update through the gate; never write storage directly.
 - Chat messages are not gated by default; the single switch is `GATE_CHAT_MESSAGES` in `constants/updateGate.ts` (pending the owner's decision).
 
+## Encrypted vault (owner directive)
+
+- Status: **built** (2026-11-30). See `docs/VAULT.md`.
+- Persona, memories, messages, notes and personal config are only ever stored as AES-256-GCM ciphertext under a per-profile device-only key. Never add a plaintext storage, export, clipboard, or log path for them.
+- Raw storage access lives only in `services/vault/platform.ts`; the cipher only in `services/vault/aead.ts`. Use `log` from `services/log/logger.ts`, never `console.*`.
+- Vault screens and vault flows use the VaultChrome skin (`constants/vaultChrome.ts`, `components/VaultChrome.tsx`).
+
 ## Product direction
 
 - Visual identity: dark graphite with neon purple, gold, cyan, and hot pink. Reserve fire-engine red for errors.

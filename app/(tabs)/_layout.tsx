@@ -25,8 +25,8 @@ function NativeTabLayout() {
         <NativeTabs.Trigger.Label>Link</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="backup">
-        <NativeTabs.Trigger.Icon sf={{ default: 'externaldrive', selected: 'externaldrive.fill' }} />
-        <NativeTabs.Trigger.Label>Backup</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{ default: 'lock.shield', selected: 'lock.shield.fill' }} />
+        <NativeTabs.Trigger.Label>Vault</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
   );
@@ -80,8 +80,8 @@ function ClassicTabLayout() {
       <Tabs.Screen
         name="backup"
         options={{
-          title: 'Backup',
-          tabBarIcon: ({ color, size }) => <Feather name="save" size={size} color={color} />,
+          title: 'Vault',
+          tabBarIcon: ({ color, size }) => <Ionicons name="lock-closed-outline" size={size} color={color} />,
         }}
       />
     </Tabs>

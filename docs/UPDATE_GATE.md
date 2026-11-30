@@ -35,18 +35,22 @@ Difference from the vault design draft: the draft said dismissing leaves an upda
 | --- | --- | --- |
 | Persona screen → Save (`savePersona`) | user | persona |
 | Memories screen → save / edit, pin / unpin, delete (`saveMemory`, `toggleMemoryPin`, `deleteMemory`) | user | memories |
-| Backup screen → conversation vault save (`saveConversationVault`) | user | conversationVault |
+| Vault screen → conversation vault save (`saveConversationVault`) | user | conversationVault |
 | Link screen → API address / model (`saveProvider`) | user | provider |
 | Link screen → save / remove API key (`saveApiKey`, `clearApiKey`) | user | credentials (masked) |
 | Link screen → Memory Machine address / token, remove token (`saveMemoryMachineConnection`, `clearMemoryMachineToken`) | user | memoryMachineLink (token masked) |
 | Chat open → Memory Machine continuity bridge (`syncContinuityContext`): recent context is stored and used in the system prompt only after Accept | memory-machine | continuityContext |
 | Chat send → Memory Machine search results for one reply (`searchMemoryMachineForTurn`): included in that reply's system prompt only after Accept; never stored | memory-machine | turnContext |
-| Backup screen → restore (`replaceData`, including legacy-format normalization) | restore | everything |
-| Backup screen → clear all data (`clearData`) | user | everything |
+| Vault screen → clear all data (`clearData`) | user | everything |
 | App update with a newer system-prompt template (`services/promptTemplate.ts`): old template stays in use until Accept | app-update | systemPromptTemplate |
 | Chat messages add / delete — **only when `GATE_CHAT_MESSAGES = true`** (default false) | user / companion | messages |
 
-Reserved for future features (must use the gate): `companion` (companion-proposed persona or memory edits) and `migration` (any data migration that changes content). No such code path exists yet.
+| Vault tab / unlock → move pre-vault plaintext data into the encrypted vault (`proposeMigration`; prompt shows counts only) | migration | vault |
+| Vault tab → encrypted or older-format backup import (`importEncryptedBackup`, `importLegacyBackupText` → `replaceData`) | restore | everything |
+
+Reserved for future features (must use the gate): `companion` (companion-proposed persona or memory edits).
+
+The vault now sits underneath: accepted updates are written as ciphertext (`docs/VAULT.md`), the audit log is stored encrypted, and locking the vault discards (rejects) every pending update. Migration and restore prompts use the VaultChrome skin.
 
 Not gated: loading saved data at startup, the pending-reply retry buffer, and, while `GATE_CHAT_MESSAGES` is false, ordinary chat messages.
 
