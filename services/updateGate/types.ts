@@ -20,7 +20,8 @@ export type UpdateTarget =
   | 'systemPromptTemplate'
   | 'messages'
   | 'everything'
-  | 'vault';
+  | 'vault'
+  | 'appearance';
 
 export type FieldChangeKind = 'added' | 'removed' | 'changed';
 
@@ -35,6 +36,16 @@ export interface FieldChange {
   after?: string;
   /** Secret values (API keys, tokens) are never displayed, only that they change. */
   secret?: boolean;
+  /** Image thumbnails for before/after (in-memory URIs; never persisted or logged). */
+  beforeMedia?: MediaRef;
+  afterMedia?: MediaRef;
+}
+
+export interface MediaRef {
+  kind: 'image';
+  uri: string;
+  /** Content hash; the audit log never stores pixels. */
+  hash: string;
 }
 
 export type UpdateStatus = 'accepted' | 'rejected' | 'dismissed' | 'stale' | 'failed';

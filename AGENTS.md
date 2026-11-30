@@ -38,6 +38,11 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 - Risky capabilities (providers, Memory Machine, sync, tabs) check `FLAGS` at the service layer, not only in the UI.
 - Never add private-edition assets, prompts or code to this repo.
 
+## Face & captions
+
+- Face images live only in the vault (`avatar.<slot>` records) and change only through the gate; never send them to a model, log them, or add face images to `assets/`. See `docs/FACE_CAPTIONS.md`.
+- Captions must work with speech off; never announce per token or announce tone.
+
 ## Product direction
 
 - Visual identity: dark graphite with neon purple, gold, cyan, and hot pink. Reserve fire-engine red for errors.

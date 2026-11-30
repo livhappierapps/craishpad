@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCrashPad, type AiPendingUpdate } from '@/data/CrashPadContext';
 import { useColors } from '@/hooks/useColors';
@@ -45,12 +45,18 @@ function ChangeRow({ change, vault = false }: { change: FieldChange; vault?: boo
       {change.kind !== 'added' ? (
         <View style={[styles.side, { borderColor: colors.pink }]}>
           <Text style={[styles.sideLabel, { color: colors.pink }]}>BEFORE</Text>
+          {change.beforeMedia ? (
+            <Image source={{ uri: change.beforeMedia.uri }} style={[styles.thumb, { borderColor: colors.pink }]} accessibilityLabel="Current face" accessibilityRole="image" />
+          ) : null}
           <Text selectable={!change.secret} style={[styles.sideText, { color: colors.turquoise }]}>{change.before || '(empty)'}</Text>
         </View>
       ) : null}
       {change.kind !== 'removed' ? (
         <View style={[styles.side, { borderColor: colors.turquoise }]}>
           <Text style={[styles.sideLabel, { color: colors.turquoise }]}>AFTER</Text>
+          {change.afterMedia ? (
+            <Image source={{ uri: change.afterMedia.uri }} style={[styles.thumb, { borderColor: colors.turquoise }]} accessibilityLabel="New face" accessibilityRole="image" />
+          ) : null}
           <Text selectable={!change.secret} style={[styles.sideText, { color: colors.foreground }]}>{change.after || '(empty)'}</Text>
         </View>
       ) : null}
@@ -190,6 +196,7 @@ const styles = StyleSheet.create({
   changeLabel: { flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 13 },
   kind: { fontFamily: 'Inter_600SemiBold', fontSize: 9, letterSpacing: 1.4, borderWidth: 1, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
   side: { borderLeftWidth: 3, paddingLeft: 10, gap: 4 },
+  thumb: { width: 96, height: 96, borderRadius: 48, borderWidth: 2, marginVertical: 4 },
   sideLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 9, letterSpacing: 1.6 },
   sideText: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 18 },
   actions: { flexDirection: 'row', gap: 10 },

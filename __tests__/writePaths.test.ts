@@ -61,6 +61,14 @@ describe('AI state write paths', () => {
     expect(settingsWrites).toEqual(['applyAcceptedUpdate']);
   });
 
+  it('face images are only written or removed after Accept; display prefs only by their saver', () => {
+    const avatarWrites = callbacks().filter((cb) => /\.(write|remove)\(`avatar\./.test(cb.body)).map((cb) => cb.name);
+    expect(avatarWrites).toEqual(['applyAcceptedUpdate']);
+    const prefWrites = callbacks().filter((cb) => /\.write\('appearancePrefs'/.test(cb.body)).map((cb) => cb.name);
+    expect(prefWrites).toEqual(['saveAppearancePrefs']);
+    expect(block('proposeAvatarChanges')).toMatch(/propose\('user', 'appearance'/);
+  });
+
   it('credential secrets are only written after Accept', () => {
     const writers = callbacks().filter((cb) => /secureKV\.(setItem|deleteItem)/.test(cb.body)).map((cb) => cb.name);
     expect(writers).toEqual(['applyAcceptedUpdate']);

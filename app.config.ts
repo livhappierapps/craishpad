@@ -38,6 +38,14 @@ export default (): ExpoConfig => ({
     ],
     'expo-sharing',
     [
+      'expo-image-picker',
+      {
+        photosPermission: `${edition.displayName} lets you choose a photo for your companion’s face. It is stored only in your encrypted vault.`,
+        cameraPermission: false,
+        microphonePermission: false,
+      },
+    ],
+    [
       'expo-local-authentication',
       { faceIDPermission: `${edition.displayName} uses Face ID to unlock your encrypted vault.` },
     ],

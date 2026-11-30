@@ -48,6 +48,8 @@ Difference from the vault design draft: the draft said dismissing leaves an upda
 | Vault tab / unlock → move pre-vault plaintext data into the encrypted vault (`proposeMigration`; prompt shows counts only) | migration | vault |
 | Vault tab → encrypted or older-format backup import (`importEncryptedBackup`, `importLegacyBackupText` → `replaceData`) | restore | everything |
 
+| Persona › Face & live captions → set/change/remove face or mood photos (`proposeAvatarChanges`, one batched prompt with before/after thumbnails) | user | appearance |
+
 Reserved for future features (must use the gate): `companion` (companion-proposed persona or memory edits).
 
 The vault now sits underneath: accepted updates are written as ciphertext (`docs/VAULT.md`), the audit log is stored encrypted, and locking the vault discards (rejects) every pending update. Migration and restore prompts use the VaultChrome skin.

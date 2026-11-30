@@ -8,7 +8,7 @@ Status: built (2026-11-30). Design notes: owner's vault design v0.1 and editions
 - **Cipher:** AES-256-GCM (`@noble/ciphers`, pure TypeScript, works in Expo Go). A fresh random 96-bit nonce for every write. The AAD binds each record to `craishpad:<edition>:vault:v1:<profile>:<record>`, so a record cannot be swapped between records, profiles or editions without failing to decrypt.
 - **Key:** one random 256-bit data key per local profile, from the native CSPRNG (`expo-crypto`). It is stored in Keychain/Keystore via `expo-secure-store` with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it is never included in iCloud/device backups or device transfers. `android.allowBackup` is `false`.
 - **Credentials:** the model API key and Memory Machine token stay in secure storage (device-only names `craishpad.<edition>.*`), never in the vault blob or backups.
-- **Storage layout:** ciphertext envelopes `{ v, alg: "A256GCM", kid, nonce, ct }` under `craishpad.<edition>.vault.v1.<profile>.<record>` in AsyncStorage (records: `data`, `pendingReply`, `settings`, `audit`). Code: `services/vault/` (`aead.ts` is the only module that touches the cipher; `platform.ts` is the only module that touches raw storage).
+- **Storage layout:** ciphertext envelopes `{ v, alg: "A256GCM", kid, nonce, ct }` under `craishpad.<edition>.vault.v1.<profile>.<record>` in AsyncStorage (records: `data`, `pendingReply`, `settings`, `audit`, `appearancePrefs`, and one `avatar.<slot>` record per face image). Code: `services/vault/` (`aead.ts` is the only module that touches the cipher; `platform.ts` is the only module that touches raw storage).
 
 ## Unlocking
 

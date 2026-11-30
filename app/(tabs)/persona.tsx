@@ -7,6 +7,7 @@ import { ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/compo
 import { useCrashPad, type PersonaProfile } from '@/data/CrashPadContext';
 import { buildSystemPrompt } from '@/services/chatCompletion';
 import { useColors } from '@/hooks/useColors';
+import { AppearanceSettings } from '@/components/appearance/AppearanceSettings';
 
 const fields: {
   key: keyof PersonaProfile;
@@ -69,6 +70,8 @@ export default function PersonaScreen() {
           A personal modus operandi replaces the structured persona instructions below. Your letter is included separately. Both are stored encrypted in this device’s vault and in encrypted backups, never in the app source. Chat sends this content to your selected model provider.
         </LocalNotice>
         {error ? <ErrorNotice>{error}</ErrorNotice> : null}
+
+        <AppearanceSettings />
 
         <View style={[styles.identity, { borderColor: colors.purple, backgroundColor: colors.card }]}>
           <View style={[styles.avatar, { borderColor: colors.purple, backgroundColor: colors.surfaceDeep }]}>
