@@ -1,0 +1,30 @@
+{
+  "id": "private",
+  "displayName": "CrAIshPad Private",
+  "slug": "craishpad-private",
+  "scheme": "craishpad-private",
+  "iosBundleId": "com.livhappierapps.craishpad.private",
+  "androidPackage": "com.livhappierapps.craishpad.private",
+  "icon": "./assets/craishpad-native-icon.png",
+  "flags": {
+    "vaultMandatory": true,
+    "cloudSyncAllowed": false,
+    "syncTargets": [],
+    "memoryMachineAllowed": false,
+    "allowedProviders": [
+      "xai"
+    ],
+    "customApiBaseAllowed": false,
+    "clipboardPersonaCopy": false,
+    "telemetryAllowed": false,
+    "webAllowed": false,
+    "passcodeRequired": false,
+    "tabs": [
+      "index",
+      "persona",
+      "memories",
+      "link",
+      "backup"
+    ]
+  }
+}

@@ -10,7 +10,8 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState, Platform } from 'react-native';
-import { AUTO_LOCK_MS, DEFAULT_PROFILE_ID, EDITION } from '@/constants/edition';
+import { AUTO_LOCK_MS, DEFAULT_PROFILE_ID, EDITION, FLAGS } from '@/constants/edition';
+import { resolveChatEndpoint } from '@/services/providers/registry';
 import { GATE_CHAT_MESSAGES } from '@/constants/updateGate';
 import {
   emptyCrashPadData,
@@ -668,7 +669,15 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   );
 
   const saveProvider = useCallback(
-    (provider: ProviderSettings) => proposeData('user', 'provider', { provider }),
+    async (provider: ProviderSettings) => {
+      try {
+        resolveChatEndpoint(provider.apiBase, FLAGS);
+      } catch (error) {
+        setCredentialError(error instanceof Error ? error.message : 'This provider is not allowed.');
+        return false;
+      }
+      return proposeData('user', 'provider', { provider });
+    },
     [proposeData],
   );
 
@@ -699,6 +708,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, [propose]);
 
   const saveMemoryMachineConnection = useCallback(async (url: string, tokenDraft: string) => {
+    if (!FLAGS.memoryMachineAllowed) {
+      setMemoryMachineError('Memory Machine is not available in this edition.');
+      return false;
+    }
     if (Platform.OS === 'web') {
       setMemoryMachineError('Memory Machine credentials can only be stored securely in the native iOS or Android app.');
       return false;
@@ -755,7 +768,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, [memoryMachineUrl, readMemoryMachineToken]);
 
   const syncContinuityContext = useCallback(async (): Promise<GateDecision | null> => {
-    if (migrationPendingRef.current) return null;
+    if (migrationPendingRef.current || !FLAGS.memoryMachineAllowed) return null;
     try {
       if (!memoryMachineUrl) throw new Error('Enter the Memory Machine HTTPS address first.');
       const token = await readMemoryMachineToken();
@@ -777,6 +790,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, [memoryMachineUrl, readMemoryMachineToken, proposeData, gate]);
 
   const searchMemoryMachineForTurn = useCallback(async (query: string) => {
+    if (!FLAGS.memoryMachineAllowed) return '';
     try {
       if (!memoryMachineUrl) throw new Error('Enter the Memory Machine HTTPS address first.');
       const token = await readMemoryMachineToken();

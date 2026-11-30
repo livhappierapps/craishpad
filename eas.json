@@ -1,0 +1,13 @@
+{
+  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "build": {
+    "base-public": { "env": { "APP_EDITION": "public" } },
+    "development": { "extends": "base-public", "developmentClient": true, "distribution": "internal" },
+    "preview": { "extends": "base-public", "distribution": "internal" },
+    "production": { "extends": "base-public", "autoIncrement": true },
+    "base-private": { "env": { "APP_EDITION": "private" } },
+    "development-private": { "extends": "base-private", "developmentClient": true, "distribution": "internal" },
+    "preview-private": { "extends": "base-private", "distribution": "internal" },
+    "production-private": { "extends": "base-private", "autoIncrement": true }
+  }
+}

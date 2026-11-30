@@ -5,7 +5,11 @@ import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
 import { useCrashPad } from '@/data/CrashPadContext';
+import { FLAGS } from '@/constants/edition';
+import { canUseCustomApiBase, resolveChatEndpoint } from '@/services/providers/registry';
 import { useColors } from '@/hooks/useColors';
+
+const customApiBase = canUseCustomApiBase(FLAGS);
 
 export default function LinkScreen() {
   const colors = useColors();
@@ -50,15 +54,10 @@ export default function LinkScreen() {
   const save = async () => {
     setFormError('');
     setSaved(false);
-    let parsed: URL;
     try {
-      parsed = new URL(apiBase.trim());
-    } catch {
-      setFormError('Enter a valid API base URL.');
-      return;
-    }
-    if (parsed.protocol !== 'https:') {
-      setFormError('Use an HTTPS address so your API key is never sent in plain text.');
+      resolveChatEndpoint(apiBase, FLAGS);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Enter a valid HTTPS API base URL.');
       return;
     }
     const settingsSaved = await saveProvider({ apiBase: apiBase.trim().replace(/\/+$/, ''), model: model.trim() });
@@ -161,6 +160,7 @@ export default function LinkScreen() {
           <TextInput
             value={apiBase}
             onChangeText={setApiBase}
+            editable={customApiBase}
             placeholder="https://api.x.ai/v1"
             placeholderTextColor={colors.mutedForeground}
             autoCapitalize="none"
@@ -207,6 +207,7 @@ export default function LinkScreen() {
           {hasApiKey ? <NeonButton label="Remove saved API key" icon="key-outline" color="pink" onPress={confirmRemoveKey} /> : null}
         </View>
 
+        {FLAGS.memoryMachineAllowed ? (<>
         <Text style={[styles.section, { color: colors.mutedForeground }]}>MEMORY MACHINE // CONVERSATION CONTINUITY</Text>
         <View style={[styles.futureCard, { borderColor: colors.border, backgroundColor: colors.surfaceDeep }]}>
           <Ionicons name={hasMemoryMachineToken ? 'link' : 'link-outline'} size={18} color={hasMemoryMachineToken ? colors.cyan : colors.gold} />
@@ -271,6 +272,8 @@ export default function LinkScreen() {
             ) : null}
           </View>
         </View>
+
+        </>) : null}
 
         <Text style={[styles.section, { color: colors.mutedForeground }]}>FUTURE APP LINKS</Text>
         <View style={[styles.futureCard, { borderColor: colors.border, backgroundColor: colors.surfaceDeep }]}>

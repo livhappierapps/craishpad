@@ -1,3 +1,17 @@
+import { FLAGS } from '@/constants/edition';
+
+/** Thrown before any network call when the edition does not allow Memory Machine. */
+export class MemoryMachineDisabledError extends Error {
+  constructor() {
+    super('Memory Machine is not available in this edition.');
+    this.name = 'MemoryMachineDisabledError';
+  }
+}
+
+export function memoryMachineAllowed() {
+  return FLAGS.memoryMachineAllowed;
+}
+
 export interface RemoteConversationMessage {
   id: number | string;
   threadId: number | string;
@@ -32,6 +46,7 @@ async function readWithTimeout<T>(
   init: RequestInit,
   read: (response: Response) => Promise<T>,
 ) {
+  if (!memoryMachineAllowed()) throw new MemoryMachineDisabledError();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

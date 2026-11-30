@@ -32,6 +32,12 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 - Raw storage access lives only in `services/vault/platform.ts`; the cipher only in `services/vault/aead.ts`. Use `log` from `services/log/logger.ts`, never `console.*`.
 - Vault screens and vault flows use the VaultChrome skin (`constants/vaultChrome.ts`, `components/VaultChrome.tsx`).
 
+## Editions
+
+- `APP_EDITION` (`public` | `private`) drives `app.config.ts` from `editions/<id>.json`; see `docs/EDITIONS.md`. IDs: `com.livhappierapps.craishpad` and `com.livhappierapps.craishpad.private`; never change them.
+- Risky capabilities (providers, Memory Machine, sync, tabs) check `FLAGS` at the service layer, not only in the UI.
+- Never add private-edition assets, prompts or code to this repo.
+
 ## Product direction
 
 - Visual identity: dark graphite with neon purple, gold, cyan, and hot pink. Reserve fire-engine red for errors.

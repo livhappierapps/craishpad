@@ -1,5 +1,7 @@
 import type { ChatMessage, CrashPadData } from '@/data/CrashPadContext';
 import { templateFor } from '@/services/promptTemplate';
+import { FLAGS, type EditionFlags } from '@/constants/edition';
+import { resolveChatEndpoint } from '@/services/providers/registry';
 
 const MAX_CONTEXT_MESSAGES = 30;
 const MAX_VAULT_CHARACTERS = 6000;
@@ -82,29 +84,22 @@ export async function requestChatCompletion({
   apiKey,
   systemPrompt,
   messages,
+  flags = FLAGS,
 }: {
+  flags?: Pick<EditionFlags, 'allowedProviders' | 'customApiBaseAllowed'>;
   apiBase: string;
   model: string;
   apiKey: string;
   systemPrompt: string;
   messages: ChatMessage[];
 }) {
-  let endpoint: URL;
-  try {
-    endpoint = new URL(apiBase.trim());
-  } catch {
-    throw new Error('Enter a valid HTTPS API base URL in Link.');
-  }
-  if (endpoint.protocol !== 'https:') {
-    throw new Error('The model endpoint must use HTTPS so the API key is not sent in plain text.');
-  }
+  const endpoint = resolveChatEndpoint(apiBase, flags);
   if (!model.trim()) throw new Error('Add a model ID in Link before starting a chat.');
   if (!apiKey) throw new Error('Save an API key securely in Link before starting a chat.');
 
-  const base = apiBase.trim().replace(/\/+$/, '');
   let response: Response;
   try {
-    response = await fetch(`${base}/chat/completions`, {
+    response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

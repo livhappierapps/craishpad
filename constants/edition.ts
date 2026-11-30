@@ -1,50 +1,19 @@
 /**
- * Build-time edition and feature flags (see the editions design). Read-only; never toggled
- * remotely. Bundle IDs are intentionally not set yet (pending the owner's confirmation).
+ * Build-time edition and feature flags (see editions/). Read-only; never toggled remotely.
+ * The flags come from the edition definitions compiled into the app, not from the config
+ * payload, so they cannot be changed without a new build.
  */
 import Constants from 'expo-constants';
+import { EDITIONS, resolveEdition } from '@/editions/load';
+import type { EditionFlags, EditionId } from '@/editions/types';
 
-export type EditionId = 'public' | 'private';
+export type { EditionFlags, EditionId, ProviderId, TabId } from '@/editions/types';
+export { resolveEdition } from '@/editions/load';
 
-export interface EditionFlags {
-  vaultMandatory: boolean;
-  cloudSyncAllowed: boolean;
-  syncTargets: 'google-drive'[];
-  memoryMachineAllowed: boolean;
-  clipboardPersonaCopy: boolean;
-  telemetryAllowed: boolean;
-  webAllowed: boolean;
-  passcodeRequired: boolean;
-}
-
-export const EDITION_FLAGS: Record<EditionId, EditionFlags> = {
-  public: {
-    vaultMandatory: true,
-    cloudSyncAllowed: true,
-    syncTargets: ['google-drive'],
-    memoryMachineAllowed: true,
-    clipboardPersonaCopy: false,
-    telemetryAllowed: false,
-    webAllowed: true,
-    passcodeRequired: false,
-  },
-  private: {
-    vaultMandatory: true,
-    cloudSyncAllowed: false,
-    syncTargets: [],
-    memoryMachineAllowed: false,
-    clipboardPersonaCopy: false,
-    telemetryAllowed: false,
-    webAllowed: false,
-    passcodeRequired: false,
-  },
-};
-
-export function resolveEdition(value: unknown): EditionId {
-  if (value === undefined || value === null) return 'public';
-  if (value === 'public' || value === 'private') return value;
-  throw new Error(`Unknown app edition "${String(value)}".`);
-}
+export const EDITION_FLAGS: Readonly<Record<EditionId, EditionFlags>> = Object.freeze({
+  public: EDITIONS.public.flags,
+  private: EDITIONS.private.flags,
+});
 
 export const EDITION: EditionId = resolveEdition(Constants.expoConfig?.extra?.edition);
 export const FLAGS: Readonly<EditionFlags> = Object.freeze({ ...EDITION_FLAGS[EDITION] });
