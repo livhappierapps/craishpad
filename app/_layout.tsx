@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { CrashPadProvider } from '@/data/CrashPadContext';
 import { UpdateApprovalHost } from '@/components/UpdateApprovalPrompt';
+import { PrivacyOverlay, VaultBoundary } from '@/components/VaultLock';
 import { StatusBar } from 'expo-status-bar';
 import {
   Inter_400Regular,
@@ -54,8 +55,11 @@ export default function RootLayout() {
             <KeyboardProvider>
               <CrashPadProvider>
                 <StatusBar style="light" />
-                <RootLayoutNav />
-                <UpdateApprovalHost />
+                <VaultBoundary>
+                  <RootLayoutNav />
+                  <UpdateApprovalHost />
+                </VaultBoundary>
+                <PrivacyOverlay />
               </CrashPadProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>

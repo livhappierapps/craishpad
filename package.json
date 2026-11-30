@@ -57,17 +57,27 @@
     "typescript": "~6.0.3"
   },
   "dependencies": {
-    "expo-clipboard": "~57.0.2",
-    "expo-secure-store": "~57.0.4"
+    "@noble/ciphers": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "expo-crypto": "~57.0.4",
+    "expo-document-picker": "~57.0.3",
+    "expo-file-system": "~57.0.7",
+    "expo-local-authentication": "~57.0.3",
+    "expo-secure-store": "~57.0.4",
+    "expo-sharing": "~57.0.27"
   },
   "jest": {
     "preset": "jest-expo",
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/server/"
+      "/server/",
+      "/__tests__/helpers/"
     ],
     "modulePathIgnorePatterns": [
       "<rootDir>/server/"
+    ],
+    "transformIgnorePatterns": [
+      "/node_modules/(?!(\\.pnpm/[^/]+/node_modules/)?((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@noble/.*|react-native-svg))"
     ]
   }
 }

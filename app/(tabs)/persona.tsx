@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Text, TextInput, View, StyleSheet } from 'react-native';
@@ -53,14 +52,6 @@ export default function PersonaScreen() {
     }
   };
 
-  const copyPrompt = async () => {
-    try {
-      await Clipboard.setStringAsync(buildSystemPrompt(previewData));
-      Alert.alert('Prompt copied', 'The current draft and memory context were copied to the clipboard. Save persona to use changes in chat.');
-    } catch {
-      Alert.alert('Copy unavailable', 'The prompt could not be copied on this device.');
-    }
-  };
 
   return (
     <Page>
@@ -75,7 +66,7 @@ export default function PersonaScreen() {
           These persona fields are included with every model request. The connected provider still controls its own service and replies.
         </LocalNotice>
         <LocalNotice>
-          A personal modus operandi replaces the structured persona instructions below. Your letter is included separately. Both are saved on this device and included in backups, not in the app source. Local profile storage and exported backups are not encrypted by this app; chat sends this content to your selected model provider.
+          A personal modus operandi replaces the structured persona instructions below. Your letter is included separately. Both are stored encrypted in this device’s vault and in encrypted backups, never in the app source. Chat sends this content to your selected model provider.
         </LocalNotice>
         {error ? <ErrorNotice>{error}</ErrorNotice> : null}
 
@@ -119,10 +110,9 @@ export default function PersonaScreen() {
 
           <View style={[styles.promptCard, { borderColor: colors.border, backgroundColor: colors.surfaceDeep }]}>
             <Text style={[styles.promptLabel, { color: colors.gold }]}>CONVERSATION CONTEXT</Text>
-            <Text selectable style={[styles.promptText, { color: colors.mutedForeground }]} numberOfLines={12}>
+            <Text style={[styles.promptText, { color: colors.mutedForeground }]} numberOfLines={12}>
               {buildSystemPrompt(previewData)}
             </Text>
-            <NeonButton label="Copy prompt for another app" icon="copy-outline" color="gold" onPress={() => void copyPrompt()} />
           </View>
         </View>
       </KeyboardAwareScrollViewCompat>

@@ -6,7 +6,19 @@
 - Verified on a clean install: `pnpm install`, `npx tsc --noEmit`, `npx expo-doctor` (21/21), `npx expo export --platform all` (ios, android, web bundles).
 - `server/` verified: `pnpm install`, `pnpm run typecheck`, api-server build, start, `GET /api/healthz` → `{"status":"ok"}`.
 - AI-update approval gate built (`docs/UPDATE_GATE.md`); unit tests: `pnpm test` (Jest, jest-expo preset).
-- Not yet done: on-device testing (small iPhone + Android), EAS project/`eas.json`, and the encrypted vault (`stageUpdate/accept/reject` is the API it will call).
+- Encrypted vault built (`docs/VAULT.md`): AES-256-GCM, per-profile key in Keychain/Keystore (device-only), gated migration from plaintext, encrypted-only backups, VaultChrome skin.
+- Not yet done: EAS project/`eas.json`, bundle IDs (pending owner confirmation), Google Drive sync (waiting on OAuth clients; hook in `services/sync/`).
+
+## Needs a real-device test (iPhone 13, A17)
+
+- Face ID / fingerprint / device-passcode unlock, cancel, and a device with no screen lock.
+- scrypt timing for passcode unlock and backup export/import (N=2^15 target ≈1 s; lower or raise per device).
+- @noble AES-GCM performance and correctness under Hermes with a large thread.
+- Migration from a pre-vault build's real AsyncStorage data, including reading old secure-store items with the new device-only options.
+- Auto-lock after 2 minutes in background, privacy overlay in the app switcher.
+- Encrypted backup: share sheet → Files/Drive, re-import via the file picker; temp file removed.
+- iOS reinstall (Keychain persists while AsyncStorage is wiped) → vault opens empty, no crash.
+- VaultChrome look on small iPhone and Android; reduce-motion on/off.
 
 ## Known integration blockers
 

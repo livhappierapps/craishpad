@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { log } from '@/services/log/logger';
 import {
   Modal,
   Platform,
@@ -28,7 +29,7 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
     try {
       await reloadAppAsync();
     } catch (restartError) {
-      console.error('Failed to restart app:', restartError);
+      log.error('app.restart_failed', { error: restartError });
       resetError();
     }
   };

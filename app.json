@@ -10,7 +10,9 @@
     "ios": {
       "supportsTablet": false
     },
-    "android": {},
+    "android": {
+      "allowBackup": false
+    },
     "web": {
       "favicon": "./assets/craishpad-native-icon.png"
     },
@@ -25,11 +27,21 @@
           "resizeMode": "contain",
           "imageWidth": 200
         }
+      ],
+      "expo-sharing",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "CrAIshPad uses Face ID to unlock your encrypted vault."
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "edition": "public"
     }
   }
 }

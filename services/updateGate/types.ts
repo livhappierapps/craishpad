@@ -19,7 +19,8 @@ export type UpdateTarget =
   | 'turnContext'
   | 'systemPromptTemplate'
   | 'messages'
-  | 'everything';
+  | 'everything'
+  | 'vault';
 
 export type FieldChangeKind = 'added' | 'removed' | 'changed';
 

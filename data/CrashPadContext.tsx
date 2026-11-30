@@ -1,5 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as SecureStore from 'expo-secure-store';
+import * as LocalAuthentication from 'expo-local-authentication';
 import {
   createContext,
   useCallback,
@@ -10,234 +9,64 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import { AUTO_LOCK_MS, DEFAULT_PROFILE_ID, EDITION } from '@/constants/edition';
 import { GATE_CHAT_MESSAGES } from '@/constants/updateGate';
+import {
+  emptyCrashPadData,
+  parseBackup,
+  type ChatMessage,
+  type CrashPadData,
+  type MemoryNote,
+  type MessageRole,
+  type PendingChatReply,
+  type PersonaProfile,
+  type ProviderSettings,
+} from '@/data/schema';
+import { log } from '@/services/log/logger';
 import { CURRENT_PROMPT_TEMPLATE_VERSION, PROMPT_TEMPLATES, describeTemplate } from '@/services/promptTemplate';
 import { diffState, secretChange, textChange } from '@/services/updateGate/diff';
 import { createUpdateGate, fingerprint, type UpdateGate } from '@/services/updateGate/gate';
-import type { FieldChange, GateDecision, PendingUpdate, UpdateSource, UpdateTarget } from '@/services/updateGate/types';
+import type { AuditEntry, FieldChange, GateDecision, PendingUpdate, UpdateSource, UpdateTarget } from '@/services/updateGate/types';
 import {
   fetchRecentMessages,
   formatRecentMessages,
   normalizeMemoryMachineUrl,
   searchMemories,
 } from '@/services/memoryMachine';
+import { VaultDecryptError } from '@/services/vault/aead';
+import { BackupError, decryptBackup, encryptBackup } from '@/services/vault/backupCrypto';
+import { KeyManager, WrongPasscodeError } from '@/services/vault/keys';
+import {
+  detectLegacy,
+  finishInterruptedMigration,
+  runMigration,
+  summarizeLegacy,
+  type VaultSettings,
+} from '@/services/vault/migrate';
+import { asyncKV, nativeRandom, secureKV, vaultSupported } from '@/services/vault/platform';
+import { VaultStore } from '@/services/vault/store';
+import type { UnlockMode } from '@/services/vault/types';
 
-export type MessageRole = 'user' | 'companion';
+export * from '@/data/schema';
 
-export interface ChatMessage {
-  id: string;
-  role: MessageRole;
-  text: string;
-  createdAt: string;
-}
-
-export interface PendingChatReply {
-  id: string;
-  text: string;
-  createdAt: string;
-}
-
-export interface MemoryNote {
-  id: string;
-  title: string;
-  content: string;
-  category: string;
-  pinned: boolean;
-  updatedAt: string;
-}
-
-export interface PersonaProfile {
-  personalPrompt?: string;
-  personalLetter?: string;
-  name: string;
-  vibe: string;
-  values: string;
-  voice: string;
-  lore: string;
-  work: string;
-  bounds: string;
-}
-
-export interface ProviderSettings {
-  apiBase: string;
-  model: string;
-}
-
-export interface CrashPadData {
-  version: 1;
-  messages: ChatMessage[];
-  memories: MemoryNote[];
-  persona: PersonaProfile;
-  conversationVault: string;
-  provider: ProviderSettings;
-  /** Memory Machine continuity context the user last accepted through the approval gate. */
-  continuityContext?: string;
-  /** System-prompt template version the user last accepted (see services/promptTemplate.ts). */
-  promptTemplateVersion?: number;
-}
-
-const STORAGE_KEY = '@craishpad/data-v1';
-const PENDING_REPLY_KEY = '@craishpad/pending-reply-v1';
-const SECURE_API_KEY = 'craishpad-provider-key-v1';
-const MEMORY_MACHINE_URL_KEY = '@craishpad/memory-machine-url-v1';
-const SECURE_MEMORY_MACHINE_TOKEN = 'craishpad-memory-machine-token-v1';
-
-export const emptyCrashPadData: CrashPadData = {
-  version: 1,
-  messages: [],
-  memories: [],
-  persona: {
-    name: '',
-    vibe: '',
-    values: '',
-    voice: '',
-    lore: '',
-    work: '',
-    bounds: '',
-  },
-  conversationVault: '',
-  provider: { apiBase: 'https://api.x.ai/v1', model: '' },
-};
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-const personaFields: (keyof PersonaProfile)[] = [
-  'name',
-  'vibe',
-  'values',
-  'voice',
-  'lore',
-  'work',
-  'bounds',
-];
-
-export function validateCrashPadData(value: unknown): value is CrashPadData {
-  if (!isObject(value) || value.version !== 1) return false;
-  if (!Array.isArray(value.messages) || !Array.isArray(value.memories)) return false;
-  if (!isObject(value.persona) || !isObject(value.provider)) return false;
-  const persona = value.persona;
-  const provider = value.provider;
-  for (const field of ['personalPrompt', 'personalLetter']) {
-    if (persona[field] !== undefined && typeof persona[field] !== 'string') return false;
-  }
-  if (typeof value.conversationVault !== 'string') return false;
-  if (value.continuityContext !== undefined && typeof value.continuityContext !== 'string') return false;
-  if (value.promptTemplateVersion !== undefined && typeof value.promptTemplateVersion !== 'number') return false;
-  if (
-    !personaFields.every((field) => typeof persona[field] === 'string') ||
-    typeof provider.apiBase !== 'string' ||
-    typeof provider.model !== 'string'
-  ) {
-    return false;
-  }
-
-  const validMessages = value.messages.every(
-    (message) =>
-      isObject(message) &&
-      typeof message.id === 'string' &&
-      (message.role === 'user' || message.role === 'companion') &&
-      typeof message.text === 'string' &&
-      typeof message.createdAt === 'string',
-  );
-  const validMemories = value.memories.every(
-    (memory) =>
-      isObject(memory) &&
-      typeof memory.id === 'string' &&
-      typeof memory.title === 'string' &&
-      typeof memory.content === 'string' &&
-      typeof memory.category === 'string' &&
-      typeof memory.pinned === 'boolean' &&
-      typeof memory.updatedAt === 'string',
-  );
-  return validMessages && validMemories;
-}
-
-function legacyBackup(value: Record<string, unknown>): CrashPadData | null {
-  if (!isObject(value.f) || !Array.isArray(value.chat)) return null;
-  const f = value.f;
-  const cfg = isObject(value.cfg) ? value.cfg : {};
-  const persona: PersonaProfile = {
-    name: typeof f.name === 'string' ? f.name : emptyCrashPadData.persona.name,
-    vibe: typeof f.vibe === 'string' ? f.vibe : '',
-    values: typeof f.values === 'string' ? f.values : '',
-    voice: typeof f.voice === 'string' ? f.voice : '',
-    lore: typeof f.lore === 'string' ? f.lore : '',
-    work: typeof f.work === 'string' ? f.work : '',
-    bounds: typeof f.bounds === 'string' ? f.bounds : '',
-  };
-  const memories: MemoryNote[] = Array.isArray(value.mem)
-    ? value.mem
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((content, index) => ({
-          id: `legacy-memory-${index}`,
-          title: content.trim().slice(0, 48),
-          content: content.trim(),
-          category: 'Imported',
-          pinned: false,
-          updatedAt: new Date(0).toISOString(),
-        }))
-    : [];
-  const messages: ChatMessage[] = value.chat.flatMap((item, index) => {
-    if (!isObject(item) || typeof item.content !== 'string') return [];
-    if (typeof item.role !== 'string') return [];
-    return [{
-      id: `legacy-message-${index}`,
-      role: item.role === 'user' ? 'user' : 'companion',
-      text: item.content,
-      createdAt: new Date(index).toISOString(),
-    }];
-  });
-
-  return {
-    version: 1,
-    messages,
-    memories,
-    persona,
-    conversationVault: typeof value.logs === 'string' ? value.logs : '',
-    provider: {
-      apiBase: typeof cfg.base === 'string' ? cfg.base : emptyCrashPadData.provider.apiBase,
-      model: typeof cfg.model === 'string' ? cfg.model : '',
-    },
-  };
-}
-
-export function parseBackup(text: string): CrashPadData | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (!isObject(parsed)) return null;
-    if (parsed.product === 'craishpad' && parsed.version === 1 && validateCrashPadData(parsed.data)) {
-      return parsed.data;
-    }
-    // Older version-1 backups may use a different product id or companion role id; normalize non-user roles.
-    if (parsed.version === 1 && isObject(parsed.data) && Array.isArray(parsed.data.messages)) {
-      const data = {
-        ...parsed.data,
-        messages: parsed.data.messages.map((message: unknown) =>
-          isObject(message) && typeof message.role === 'string' && message.role !== 'user'
-            ? { ...message, role: 'companion' }
-            : message,
-        ),
-      };
-      if (validateCrashPadData(data)) return data;
-    }
-    const imported = legacyBackup(parsed);
-    return imported && validateCrashPadData(imported) ? imported : null;
-  } catch {
-    return null;
-  }
-}
+/** Device-only SecureStore names for credentials (edition-scoped). */
+export const SECRET_KEYS = {
+  apiKey: `craishpad.${EDITION}.provider-key.v1`,
+  memoryMachineToken: `craishpad.${EDITION}.memory-machine-token.v1`,
+} as const;
 
 /** What an accepted update applies. Only `applyAcceptedUpdate` interprets this. */
 export type AiUpdatePayload =
   | { kind: 'data'; next: Partial<CrashPadData> }
   | { kind: 'apiKey'; value: string }
   | { kind: 'memoryMachine'; url: string; token: string | null; clearToken: boolean }
-  | { kind: 'turnContext'; text: string };
+  | { kind: 'turnContext'; text: string }
+  | { kind: 'migration' };
 
 export type AiPendingUpdate = PendingUpdate<AiUpdatePayload>;
+
+export type VaultState = 'starting' | 'unavailable' | 'locked' | 'unlocked' | 'error';
 
 interface CrashPadContextValue {
   data: CrashPadData;
@@ -251,19 +80,33 @@ interface CrashPadContextValue {
   memoryMachineUrl: string;
   hasMemoryMachineToken: boolean;
   memoryMachineError: string | null;
+  /** Vault lock state and controls. */
+  vaultState: VaultState;
+  unlockMode: UnlockMode | null;
+  vaultError: string | null;
+  vaultNotice: string | null;
+  unlockWithDevice: () => Promise<boolean>;
+  unlockWithPasscode: (passcode: string) => Promise<boolean>;
+  lockNow: () => void;
+  enablePasscode: (passcode: string) => Promise<boolean>;
+  disablePasscode: (currentPasscode: string) => Promise<boolean>;
+  /** Unencrypted pre-vault data is waiting to be moved into the vault (gated). */
+  migrationPending: boolean;
+  retryMigration: () => Promise<boolean>;
+  /** Encrypted export / import. There is no plaintext export. */
+  exportEncryptedBackup: (passphrase: string) => Promise<string>;
+  importEncryptedBackup: (text: string, passphrase: string) => Promise<boolean>;
+  importLegacyBackupText: (text: string) => Promise<boolean>;
   /** Updates waiting for the user's Accept or Reject (oldest first). */
   pendingUpdates: AiPendingUpdate[];
   acceptUpdate: (id: string) => Promise<GateDecision>;
   rejectUpdate: (id: string, how?: 'rejected' | 'dismissed') => GateDecision;
-  /** Last gate outcome that needs the user's attention (stale/failed), if any. */
   gateNotice: string | null;
   clearGateNotice: () => void;
   saveMemoryMachineConnection: (url: string, tokenDraft: string) => Promise<boolean>;
   clearMemoryMachineToken: () => Promise<boolean>;
   testMemoryMachineConnection: () => Promise<number>;
-  /** Fetches recent Memory Machine context and stages it for approval. Only accepted context is used in chat. */
   syncContinuityContext: () => Promise<GateDecision | null>;
-  /** Stages one-reply Memory Machine search results; resolves to the text only if the user accepts. */
   searchMemoryMachineForTurn: (query: string) => Promise<string>;
   addMessage: (role: MessageRole, text: string, id?: string, createdAt?: string) => Promise<boolean>;
   savePendingReply: (reply: PendingChatReply) => Promise<boolean>;
@@ -279,7 +122,6 @@ interface CrashPadContextValue {
   clearApiKey: () => Promise<boolean>;
   replaceData: (next: CrashPadData) => Promise<boolean>;
   clearData: () => Promise<boolean>;
-  createBackup: () => string;
 }
 
 const CrashPadContext = createContext<CrashPadContextValue | null>(null);
@@ -300,6 +142,7 @@ const TARGET_TITLES: Record<UpdateTarget, string> = {
   systemPromptTemplate: 'Update the system prompt template',
   messages: 'Change the chat thread',
   everything: 'Replace all companion data',
+  vault: 'Move your data into the encrypted vault',
 };
 
 function pick(data: CrashPadData, keys: readonly (keyof CrashPadData)[]) {
@@ -320,96 +163,239 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   const [apiKey, setApiKey] = useState('');
   const [pendingUpdates, setPendingUpdates] = useState<AiPendingUpdate[]>([]);
   const [gateNotice, setGateNotice] = useState<string | null>(null);
+  const [vaultState, setVaultState] = useState<VaultState>(vaultSupported ? 'starting' : 'unavailable');
+  const [unlockMode, setUnlockMode] = useState<UnlockMode | null>(null);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+  const [migrationPending, setMigrationPending] = useState(false);
   const currentRef = useRef<CrashPadData>(emptyCrashPadData);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const loadedRef = useRef(false);
+  const migrationPendingRef = useRef(false);
   const secretsRef = useRef({ apiKey: '', memoryMachineUrl: '', hasMemoryMachineToken: false });
+  const settingsRef = useRef<VaultSettings>({ memoryMachineUrl: '' });
+  const storeRef = useRef<VaultStore | null>(null);
+  const dekRef = useRef<Uint8Array | null>(null);
+  const keysRef = useRef<KeyManager | null>(null);
+  if (!keysRef.current && vaultSupported) {
+    keysRef.current = new KeyManager(secureKV, nativeRandom, EDITION, DEFAULT_PROFILE_ID);
+  }
 
+  const resetMemory = useCallback(() => {
+    currentRef.current = emptyCrashPadData;
+    setData(emptyCrashPadData);
+    setPendingReply(null);
+    setApiKey('');
+    setMemoryMachineUrl('');
+    setHasMemoryMachineToken(false);
+    secretsRef.current = { apiKey: '', memoryMachineUrl: '', hasMemoryMachineToken: false };
+    settingsRef.current = { memoryMachineUrl: '' };
+  }, []);
+
+  /** Decrypts the vault into memory after a successful unlock. */
+  const openVault = useCallback(async (dek: Uint8Array) => {
+    const keys = keysRef.current!;
+    const store = new VaultStore(asyncKV, dek, EDITION, DEFAULT_PROFILE_ID, keys.kid, nativeRandom);
+    storeRef.current = store;
+    dekRef.current = dek;
+    try {
+      await finishInterruptedMigration(asyncKV, secureKV, store, SECRET_KEYS).catch(() => false);
+      const legacy = await detectLegacy(asyncKV, secureKV);
+      const saved = await store.read<CrashPadData>('data');
+      const savedPending = await store.read<PendingChatReply>('pendingReply');
+      const settings = (await store.read<VaultSettings>('settings')) ?? { memoryMachineUrl: '' };
+      const pendingMigration = !!legacy;
+      // While migration is pending the old data is shown read-only; nothing can be saved.
+      const visible = pendingMigration && !saved ? legacy?.data ?? emptyCrashPadData : saved ?? emptyCrashPadData;
+      currentRef.current = visible;
+      setData(visible);
+      setPendingReply(savedPending ?? (pendingMigration ? legacy?.pendingReply ?? null : null));
+      settingsRef.current = settings;
+      const url = pendingMigration && !saved ? legacy?.memoryMachineUrl ?? '' : settings.memoryMachineUrl;
+      const key = (await secureKV.getItem(SECRET_KEYS.apiKey)) ?? '';
+      const token = await secureKV.getItem(SECRET_KEYS.memoryMachineToken);
+      secretsRef.current = { apiKey: key, memoryMachineUrl: url, hasMemoryMachineToken: !!token };
+      setApiKey(key);
+      setMemoryMachineUrl(url);
+      setHasMemoryMachineToken(!!token);
+      migrationPendingRef.current = pendingMigration;
+      setMigrationPending(pendingMigration);
+      if (legacy?.unreadable) {
+        setError('Older unencrypted data on this device could not be read. It was left untouched.');
+      } else {
+        setError(null);
+      }
+      loadedRef.current = true;
+      setVaultError(null);
+      setVaultState('unlocked');
+      setIsLoading(false);
+      log.info('vault.unlocked', { migrationPending: pendingMigration });
+    } catch (cause) {
+      loadedRef.current = false;
+      store.lock();
+      storeRef.current = null;
+      dekRef.current = null;
+      setVaultState('error');
+      setVaultError(cause instanceof VaultDecryptError
+        ? 'The vault could not be decrypted on this device. Nothing was changed or deleted.'
+        : 'The vault could not be opened. Nothing was changed or deleted.');
+      log.error('vault.open_failed', { error: cause });
+    }
+  }, []);
+
+  // Cold start: find (or create) this profile's vault key, then require unlock.
   useEffect(() => {
+    if (!vaultSupported) {
+      setIsLoading(false);
+      return;
+    }
     let active = true;
-    const load = async () => {
+    (async () => {
       try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (active && saved) {
-          const parsed: unknown = JSON.parse(saved);
-          if (!validateCrashPadData(parsed)) {
-            throw new Error('Saved data could not be read. Restore a backup to continue.');
-          }
-          currentRef.current = parsed;
-          setData(parsed);
+        const keys = keysRef.current!;
+        const mode = await keys.mode();
+        if (!active) return;
+        if (!mode) {
+          // First run: nothing to protect yet. Create the per-profile key and open the empty vault.
+          const dek = await keys.create();
+          setUnlockMode('device');
+          await openVault(dek);
+          return;
         }
-        const savedPending = await AsyncStorage.getItem(PENDING_REPLY_KEY);
-        if (active && savedPending) {
-          const parsedPending: unknown = JSON.parse(savedPending);
-          if (
-            !isObject(parsedPending) ||
-            typeof parsedPending.id !== 'string' ||
-            typeof parsedPending.text !== 'string' ||
-            typeof parsedPending.createdAt !== 'string'
-          ) {
-            throw new Error('A pending reply could not be read.');
-          }
-          setPendingReply({
-            id: parsedPending.id as string,
-            text: parsedPending.text as string,
-            createdAt: parsedPending.createdAt as string,
-          });
-        }
-      } catch {
-        if (active) {
-          setError('Saved data could not be read. Restore a backup or clear local data in Backup.');
-        }
+        setUnlockMode(mode);
+        setVaultState('locked');
+      } catch (cause) {
+        setVaultState('error');
+        setVaultError('Secure key storage is unavailable on this device, so the vault cannot open.');
+        log.error('vault.start_failed', { error: cause });
       }
-
-      if (Platform.OS !== 'web') {
-        try {
-          const savedKey = await SecureStore.getItemAsync(SECURE_API_KEY);
-          if (active && savedKey) {
-            setApiKey(savedKey);
-            secretsRef.current.apiKey = savedKey;
-          }
-          const savedMemoryUrl = await AsyncStorage.getItem(MEMORY_MACHINE_URL_KEY);
-          const savedMemoryToken = await SecureStore.getItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
-          if (active) {
-            setMemoryMachineUrl(savedMemoryUrl ?? '');
-            setHasMemoryMachineToken(Boolean(savedMemoryToken));
-            secretsRef.current.memoryMachineUrl = savedMemoryUrl ?? '';
-            secretsRef.current.hasMemoryMachineToken = Boolean(savedMemoryToken);
-          }
-        } catch {
-          if (active) {
-            setCredentialError('Secure key storage is unavailable on this device.');
-            setMemoryMachineError('Memory Machine settings could not be loaded from this device.');
-          }
-        }
-      }
-      if (active) {
-        loadedRef.current = true;
-        setIsLoading(false);
-      }
-    };
-    void load();
+    })();
     return () => {
       active = false;
     };
+  }, [openVault]);
+
+  const gateRef = useRef<UpdateGate<AiUpdatePayload> | null>(null);
+
+  const lockNow = useCallback(() => {
+    if (!vaultSupported || !storeRef.current) return;
+    // Pending updates may hold secrets in memory: discard them (= reject) on lock.
+    gateRef.current?.getPending().forEach((update) => gateRef.current?.reject(update.id, 'dismissed'));
+    loadedRef.current = false;
+    storeRef.current.lock();
+    storeRef.current = null;
+    dekRef.current = null;
+    resetMemory();
+    setIsLoading(true);
+    setVaultState('locked');
+    log.info('vault.locked');
+  }, [resetMemory]);
+
+  // Auto-lock after time in the background.
+  useEffect(() => {
+    if (!vaultSupported) return;
+    let backgroundedAt: number | null = null;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') backgroundedAt = Date.now();
+      if (state === 'active' && backgroundedAt !== null) {
+        if (Date.now() - backgroundedAt >= AUTO_LOCK_MS) lockNow();
+        backgroundedAt = null;
+      }
+    });
+    return () => sub.remove();
+  }, [lockNow]);
+
+  const unlockWithDevice = useCallback(async () => {
+    const keys = keysRef.current;
+    if (!keys) return false;
+    try {
+      const level = await LocalAuthentication.getEnrolledLevelAsync();
+      if (level === LocalAuthentication.SecurityLevel.NONE) {
+        setVaultNotice('This device has no screen lock, so the vault opened without one. Set a device passcode, or turn on a vault passcode in Vault settings.');
+      } else {
+        const result = await LocalAuthentication.authenticateAsync({
+          promptMessage: 'Unlock your CrAIshPad vault',
+          disableDeviceFallback: false,
+          cancelLabel: 'Cancel',
+        });
+        if (!result.success) {
+          setVaultError(result.error === 'user_cancel' || result.error === 'system_cancel' ? null : 'Unlock did not succeed. Try again.');
+          return false;
+        }
+        setVaultNotice(null);
+      }
+      await openVault(await keys.loadDeviceKey());
+      return true;
+    } catch (cause) {
+      setVaultError('The vault key could not be read from this device.');
+      log.error('vault.unlock_device_failed', { error: cause });
+      return false;
+    }
+  }, [openVault]);
+
+  const unlockWithPasscode = useCallback(async (passcode: string) => {
+    const keys = keysRef.current;
+    if (!keys) return false;
+    try {
+      const dek = await keys.unlockWithPasscode(passcode);
+      await openVault(dek);
+      return true;
+    } catch (cause) {
+      setVaultError(cause instanceof WrongPasscodeError ? cause.message : 'The vault could not be unlocked.');
+      return false;
+    }
+  }, [openVault]);
+
+  const enablePasscode = useCallback(async (passcode: string) => {
+    const keys = keysRef.current;
+    if (!keys || !dekRef.current) return false;
+    try {
+      await keys.enablePasscode(dekRef.current, passcode);
+      setUnlockMode('passcode');
+      setVaultError(null);
+      return true;
+    } catch (cause) {
+      setVaultError(cause instanceof Error ? cause.message : 'The passcode could not be set.');
+      return false;
+    }
+  }, []);
+
+  const disablePasscode = useCallback(async (currentPasscode: string) => {
+    const keys = keysRef.current;
+    if (!keys || !dekRef.current) return false;
+    try {
+      await keys.unlockWithPasscode(currentPasscode);
+      await keys.disablePasscode(dekRef.current);
+      setUnlockMode('device');
+      setVaultError(null);
+      return true;
+    } catch (cause) {
+      setVaultError(cause instanceof WrongPasscodeError ? cause.message : 'The passcode could not be removed.');
+      return false;
+    }
   }, []);
 
   /**
-   * Low-level persistence. PRIVATE: only `applyAcceptedUpdate` (AI state, after Accept)
-   * and `writeMessages` (chat thread only) may call it.
+   * Low-level encrypted persistence. PRIVATE: only `applyAcceptedUpdate` (AI state, after
+   * Accept) and `writeMessages` (chat thread only) may call it. Writes ciphertext only.
    */
   const persist = useCallback((transform: (current: CrashPadData) => CrashPadData) => {
     const write = queueRef.current.then(async () => {
-      if (!loadedRef.current) return false;
+      if (!loadedRef.current || !storeRef.current) return false;
+      if (migrationPendingRef.current) {
+        setError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
+        return false;
+      }
       const next = transform(currentRef.current);
       try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        await storeRef.current.write('data', next);
         currentRef.current = next;
         setData(next);
         setError(null);
         return true;
-      } catch {
+      } catch (cause) {
         setError('Could not save to this device. Your latest change was not saved.');
+        log.error('vault.write_failed', { error: cause });
         return false;
       }
     });
@@ -427,19 +413,40 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   /** The single place where an accepted update is applied. */
   const applyAcceptedUpdate = useCallback(async (update: AiPendingUpdate): Promise<boolean> => {
     const payload = update.payload;
+    const store = storeRef.current;
+    if (!store || !loadedRef.current) return false;
     switch (payload.kind) {
       case 'data':
         return persist((current) => ({ ...current, ...payload.next }));
       case 'turnContext':
         return true; // Nothing is stored; the caller uses the text for one reply only.
-      case 'apiKey': {
-        if (Platform.OS === 'web') {
-          setCredentialError('API keys can only be stored securely in the native iOS or Android app.');
+      case 'migration': {
+        const result = await runMigration({ kv: asyncKV, secure: secureKV, store, newSecretKeys: SECRET_KEYS, emptyData: emptyCrashPadData });
+        if (!result.ok || !result.data) {
+          setError(result.error ?? 'The move into the vault did not complete. Nothing was deleted.');
           return false;
         }
+        currentRef.current = result.data;
+        setData(result.data);
+        setPendingReply(result.pendingReply ?? null);
+        settingsRef.current = result.settings ?? { memoryMachineUrl: '' };
+        migrationPendingRef.current = false;
+        setMigrationPending(false);
+        const key = (await secureKV.getItem(SECRET_KEYS.apiKey)) ?? '';
+        const token = await secureKV.getItem(SECRET_KEYS.memoryMachineToken);
+        secretsRef.current = { apiKey: key, memoryMachineUrl: settingsRef.current.memoryMachineUrl, hasMemoryMachineToken: !!token };
+        setApiKey(key);
+        setMemoryMachineUrl(settingsRef.current.memoryMachineUrl);
+        setHasMemoryMachineToken(!!token);
+        setError(null);
+        log.info('vault.migrated');
+        return true;
+      }
+      case 'apiKey': {
+        if (migrationPendingRef.current) return false;
         try {
-          if (payload.value) await SecureStore.setItemAsync(SECURE_API_KEY, payload.value);
-          else await SecureStore.deleteItemAsync(SECURE_API_KEY);
+          if (payload.value) await secureKV.setItem(SECRET_KEYS.apiKey, payload.value);
+          else await secureKV.deleteItem(SECRET_KEYS.apiKey);
           secretsRef.current.apiKey = payload.value;
           setApiKey(payload.value);
           setCredentialError(null);
@@ -450,15 +457,13 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         }
       }
       case 'memoryMachine': {
-        if (Platform.OS === 'web') {
-          setMemoryMachineError('Memory Machine credentials can only be stored securely in the native iOS or Android app.');
-          return false;
-        }
+        if (migrationPendingRef.current) return false;
         try {
-          if (payload.clearToken) await SecureStore.deleteItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
-          else if (payload.token) await SecureStore.setItemAsync(SECURE_MEMORY_MACHINE_TOKEN, payload.token);
-          if (payload.url) await AsyncStorage.setItem(MEMORY_MACHINE_URL_KEY, payload.url);
-          else await AsyncStorage.removeItem(MEMORY_MACHINE_URL_KEY);
+          if (payload.clearToken) await secureKV.deleteItem(SECRET_KEYS.memoryMachineToken);
+          else if (payload.token) await secureKV.setItem(SECRET_KEYS.memoryMachineToken, payload.token);
+          const settings = { ...settingsRef.current, memoryMachineUrl: payload.url };
+          await store.write('settings', settings);
+          settingsRef.current = settings;
           const hasToken = payload.clearToken ? false : payload.token ? true : secretsRef.current.hasMemoryMachineToken;
           secretsRef.current.memoryMachineUrl = payload.url;
           secretsRef.current.hasMemoryMachineToken = hasToken;
@@ -480,11 +485,13 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     const payload = update.payload;
     switch (payload.kind) {
       case 'data':
-        return fingerprint(pick(currentRef.current, Object.keys(payload.next) as (keyof CrashPadData)[]));
+        return fingerprint(Object.keys(payload.next).map((key) => currentRef.current[key as keyof CrashPadData]));
       case 'apiKey':
         return fingerprint(secretsRef.current.apiKey);
       case 'memoryMachine':
         return fingerprint([secretsRef.current.memoryMachineUrl, secretsRef.current.hasMemoryMachineToken]);
+      case 'migration':
+        return fingerprint(migrationPendingRef.current);
       default:
         return 'ephemeral';
     }
@@ -494,11 +501,22 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   applyRef.current = applyAcceptedUpdate;
   const versionRef = useRef(versionOf);
   versionRef.current = versionOf;
-  const gateRef = useRef<UpdateGate<AiUpdatePayload> | null>(null);
+  const auditQueue = useRef<Promise<void>>(Promise.resolve());
   if (!gateRef.current) {
     gateRef.current = createUpdateGate<AiUpdatePayload>({
       applyUpdate: (update) => applyRef.current(update),
       versionOf: (update) => versionRef.current(update),
+      persistence: {
+        // Content-free audit entries, stored encrypted in the vault.
+        appendAudit: (entry: AuditEntry) => {
+          auditQueue.current = auditQueue.current.then(async () => {
+            const store = storeRef.current;
+            if (!store) return;
+            const existing = (await store.read<AuditEntry[]>('audit').catch(() => null)) ?? [];
+            await store.write('audit', [...existing, entry].slice(-200));
+          }).catch(() => undefined);
+        },
+      },
     });
   }
   const gate = gateRef.current;
@@ -568,9 +586,23 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     [writeMessages, proposeData],
   );
 
+  // Gated one-time migration of pre-vault plaintext data.
+  const proposeMigration = useCallback(async () => {
+    if (!loadedRef.current || !migrationPendingRef.current) return false;
+    if (gate.getPending().some((item) => item.payload.kind === 'migration')) return false;
+    const snapshot = await detectLegacy(asyncKV, secureKV);
+    if (!snapshot || snapshot.unreadable) return false;
+    return propose('migration', 'vault', summarizeLegacy(snapshot), { kind: 'migration' });
+  }, [gate, propose]);
+
+  useEffect(() => {
+    if (vaultState === 'unlocked' && migrationPending) void proposeMigration();
+  }, [vaultState, migrationPending, proposeMigration]);
+
   const savePendingReply = useCallback(async (reply: PendingChatReply) => {
     try {
-      await AsyncStorage.setItem(PENDING_REPLY_KEY, JSON.stringify(reply));
+      if (!storeRef.current) throw new Error('locked');
+      await storeRef.current.write('pendingReply', reply);
       setPendingReply(reply);
       setError(null);
       return true;
@@ -582,7 +614,8 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   const clearPendingReply = useCallback(async () => {
     try {
-      await AsyncStorage.removeItem(PENDING_REPLY_KEY);
+      if (!storeRef.current) throw new Error('locked');
+      await storeRef.current.remove('pendingReply');
       setPendingReply(null);
       setError(null);
       return true;
@@ -702,7 +735,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   const readMemoryMachineToken = useCallback(async () => {
     if (Platform.OS === 'web') throw new Error('Memory Machine credentials are only available in the native iOS or Android app.');
-    const token = await SecureStore.getItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
+    const token = await secureKV.getItem(SECRET_KEYS.memoryMachineToken);
     if (!token) throw new Error('Save a Memory Machine access token first.');
     return token;
   }, []);
@@ -722,6 +755,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, [memoryMachineUrl, readMemoryMachineToken]);
 
   const syncContinuityContext = useCallback(async (): Promise<GateDecision | null> => {
+    if (migrationPendingRef.current) return null;
     try {
       if (!memoryMachineUrl) throw new Error('Enter the Memory Machine HTTPS address first.');
       const token = await readMemoryMachineToken();
@@ -760,7 +794,13 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, [memoryMachineUrl, readMemoryMachineToken, propose]);
 
   const replaceData = useCallback(
-    (next: CrashPadData) => proposeData('restore', 'everything', { ...next }, 'Restore a backup'),
+    (next: CrashPadData) => {
+      if (migrationPendingRef.current) {
+        setError('Move your data into the encrypted vault first (Vault tab).');
+        return Promise.resolve(false);
+      }
+      return proposeData('restore', 'everything', { ...next }, 'Restore a backup');
+    },
     [proposeData],
   );
   const clearData = useCallback(
@@ -768,15 +808,30 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     [proposeData],
   );
 
-  const createBackup = useCallback(
-    () =>
-      JSON.stringify(
-        { product: 'craishpad', version: 1, exportedAt: new Date().toISOString(), data },
-        null,
-        2,
-      ),
-    [data],
+  const exportEncryptedBackup = useCallback(
+    (passphrase: string) => encryptBackup(currentRef.current, passphrase, { edition: EDITION, random: nativeRandom }),
+    [],
   );
+
+  const importEncryptedBackup = useCallback(async (text: string, passphrase: string) => {
+    try {
+      const imported = await decryptBackup(text, passphrase, { edition: EDITION });
+      return replaceData(imported);
+    } catch (cause) {
+      setError(cause instanceof BackupError ? cause.message : 'The backup could not be imported.');
+      return false;
+    }
+  }, [replaceData]);
+
+  /** Older unencrypted v1 JSON backups (from earlier builds). Import is gated like any restore. */
+  const importLegacyBackupText = useCallback(async (text: string) => {
+    const imported = parseBackup(text);
+    if (!imported) {
+      setError('That is not a valid CrAIshPad backup.');
+      return false;
+    }
+    return replaceData(imported);
+  }, [replaceData]);
 
   const value = useMemo(
     () => ({
@@ -791,6 +846,20 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       memoryMachineUrl,
       hasMemoryMachineToken,
       memoryMachineError,
+      vaultState,
+      unlockMode,
+      vaultError,
+      vaultNotice,
+      unlockWithDevice,
+      unlockWithPasscode,
+      lockNow,
+      enablePasscode,
+      disablePasscode,
+      migrationPending,
+      retryMigration: proposeMigration,
+      exportEncryptedBackup,
+      importEncryptedBackup,
+      importLegacyBackupText,
       pendingUpdates,
       acceptUpdate,
       rejectUpdate,
@@ -815,15 +884,16 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       clearApiKey,
       replaceData,
       clearData,
-      createBackup,
     }),
     [
       data, pendingReply, isLoading, error, credentialError, apiKey, memoryMachineUrl, hasMemoryMachineToken,
-      memoryMachineError, pendingUpdates, acceptUpdate, rejectUpdate, gateNotice, clearGateNotice,
-      saveMemoryMachineConnection, clearMemoryMachineToken, testMemoryMachineConnection, syncContinuityContext,
-      searchMemoryMachineForTurn, addMessage, savePendingReply, clearPendingReply, deleteMessage, saveMemory,
-      toggleMemoryPin, deleteMemory, savePersona, saveProvider, saveConversationVault, saveApiKey, clearApiKey,
-      replaceData, clearData, createBackup,
+      memoryMachineError, vaultState, unlockMode, vaultError, vaultNotice, unlockWithDevice, unlockWithPasscode,
+      lockNow, enablePasscode, disablePasscode, migrationPending, proposeMigration, exportEncryptedBackup,
+      importEncryptedBackup, importLegacyBackupText, pendingUpdates, acceptUpdate, rejectUpdate, gateNotice,
+      clearGateNotice, saveMemoryMachineConnection, clearMemoryMachineToken, testMemoryMachineConnection,
+      syncContinuityContext, searchMemoryMachineForTurn, addMessage, savePendingReply, clearPendingReply,
+      deleteMessage, saveMemory, toggleMemoryPin, deleteMemory, savePersona, saveProvider, saveConversationVault,
+      saveApiKey, clearApiKey, replaceData, clearData,
     ],
   );
 
