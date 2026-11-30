@@ -74,13 +74,14 @@ export default function ChatScreen() {
     memoryMachineUrl,
     hasMemoryMachineToken,
     memoryMachineError,
-    loadRecentMemoryContext,
-    searchMemoryMachine,
+    syncContinuityContext,
+    searchMemoryMachineForTurn,
   } = useCrashPad();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
-  const [recentMemoryContext, setRecentMemoryContext] = useState('');
+  // Only continuity context the user accepted through the approval gate is ever used.
+  const recentMemoryContext = data.continuityContext ?? '';
   const [loadingRemoteMemory, setLoadingRemoteMemory] = useState(false);
   const [volatilePendingReply, setVolatilePendingReply] = useState<PendingChatReply | null>(null);
   const [retryingReply, setRetryingReply] = useState(false);
@@ -91,24 +92,19 @@ export default function ChatScreen() {
 
   useEffect(() => {
     if (isLoading || !memoryMachineUrl || !hasMemoryMachineToken) {
-      setRecentMemoryContext('');
       setLoadingRemoteMemory(false);
       return;
     }
     let active = true;
     setLoadingRemoteMemory(true);
-    loadRecentMemoryContext()
-      .then((context) => {
-        if (active) setRecentMemoryContext(context);
-      })
-      .catch(() => {
-        if (active) setRecentMemoryContext('');
-      })
+    // Fetches recent Memory Machine context and stages it for Accept/Reject. Nothing is applied silently.
+    syncContinuityContext()
+      .catch(() => undefined)
       .finally(() => {
         if (active) setLoadingRemoteMemory(false);
       });
     return () => { active = false; };
-  }, [isLoading, memoryMachineUrl, hasMemoryMachineToken, loadRecentMemoryContext]);
+  }, [isLoading, memoryMachineUrl, hasMemoryMachineToken, syncContinuityContext]);
 
   const confirmDelete = (message: ChatMessage) =>
     Alert.alert('Remove this message?', 'This removes it from the saved thread on this device.', [
@@ -143,7 +139,7 @@ export default function ChatScreen() {
       const asksForMemory = /\b(remember|memory|memories|recall|when did we|what did we)\b/i.test(content);
       if (asksForMemory && memoryMachineUrl && hasMemoryMachineToken) {
         try {
-          memorySearchContext = await searchMemoryMachine(content);
+          memorySearchContext = await searchMemoryMachineForTurn(content);
         } catch {
           // The connection error is surfaced in the Memory Machine status notice.
         }

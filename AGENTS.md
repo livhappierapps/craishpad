@@ -20,7 +20,10 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 
 - No change to the AI (persona, memories, system prompt, model/provider settings, or any other update that alters the companion) may be applied silently or automatically.
 - Before any such update, show the user a prompt box that states exactly what is changing, and require an explicit Accept or Reject. Reject leaves everything unchanged.
-- Status: required; not yet implemented in this snapshot.
+- Dismissing the prompt counts as Reject. Nothing auto-applies, times out into applied, or applies silently.
+- Status: **built** (2026-11-30). See `docs/UPDATE_GATE.md`. All AI-state writes go through `stageUpdate → accept/reject` (`services/updateGate/`), applied only by `applyAcceptedUpdate` in `data/CrashPadContext.tsx`. `__tests__/writePaths.test.ts` fails the build if a new direct write path appears.
+- Any new feature that changes AI state (including companion-proposed edits, sync, restore, migrations, and prompt-template changes) must stage an update through the gate; never write storage directly.
+- Chat messages are not gated by default; the single switch is `GATE_CHAT_MESSAGES` in `constants/updateGate.ts` (pending the owner's decision).
 
 ## Product direction
 
