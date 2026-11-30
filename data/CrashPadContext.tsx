@@ -11,6 +11,11 @@ import {
   type ReactNode,
 } from 'react';
 import { Platform } from 'react-native';
+import { GATE_CHAT_MESSAGES } from '@/constants/updateGate';
+import { CURRENT_PROMPT_TEMPLATE_VERSION, PROMPT_TEMPLATES, describeTemplate } from '@/services/promptTemplate';
+import { diffState, secretChange, textChange } from '@/services/updateGate/diff';
+import { createUpdateGate, fingerprint, type UpdateGate } from '@/services/updateGate/gate';
+import type { FieldChange, GateDecision, PendingUpdate, UpdateSource, UpdateTarget } from '@/services/updateGate/types';
 import {
   fetchRecentMessages,
   formatRecentMessages,
@@ -66,6 +71,10 @@ export interface CrashPadData {
   persona: PersonaProfile;
   conversationVault: string;
   provider: ProviderSettings;
+  /** Memory Machine continuity context the user last accepted through the approval gate. */
+  continuityContext?: string;
+  /** System-prompt template version the user last accepted (see services/promptTemplate.ts). */
+  promptTemplateVersion?: number;
 }
 
 const STORAGE_KEY = '@craishpad/data-v1';
@@ -115,6 +124,8 @@ export function validateCrashPadData(value: unknown): value is CrashPadData {
     if (persona[field] !== undefined && typeof persona[field] !== 'string') return false;
   }
   if (typeof value.conversationVault !== 'string') return false;
+  if (value.continuityContext !== undefined && typeof value.continuityContext !== 'string') return false;
+  if (value.promptTemplateVersion !== undefined && typeof value.promptTemplateVersion !== 'number') return false;
   if (
     !personaFields.every((field) => typeof persona[field] === 'string') ||
     typeof provider.apiBase !== 'string' ||
@@ -219,6 +230,15 @@ export function parseBackup(text: string): CrashPadData | null {
   }
 }
 
+/** What an accepted update applies. Only `applyAcceptedUpdate` interprets this. */
+export type AiUpdatePayload =
+  | { kind: 'data'; next: Partial<CrashPadData> }
+  | { kind: 'apiKey'; value: string }
+  | { kind: 'memoryMachine'; url: string; token: string | null; clearToken: boolean }
+  | { kind: 'turnContext'; text: string };
+
+export type AiPendingUpdate = PendingUpdate<AiUpdatePayload>;
+
 interface CrashPadContextValue {
   data: CrashPadData;
   pendingReply: PendingChatReply | null;
@@ -231,11 +251,20 @@ interface CrashPadContextValue {
   memoryMachineUrl: string;
   hasMemoryMachineToken: boolean;
   memoryMachineError: string | null;
+  /** Updates waiting for the user's Accept or Reject (oldest first). */
+  pendingUpdates: AiPendingUpdate[];
+  acceptUpdate: (id: string) => Promise<GateDecision>;
+  rejectUpdate: (id: string, how?: 'rejected' | 'dismissed') => GateDecision;
+  /** Last gate outcome that needs the user's attention (stale/failed), if any. */
+  gateNotice: string | null;
+  clearGateNotice: () => void;
   saveMemoryMachineConnection: (url: string, tokenDraft: string) => Promise<boolean>;
   clearMemoryMachineToken: () => Promise<boolean>;
   testMemoryMachineConnection: () => Promise<number>;
-  loadRecentMemoryContext: () => Promise<string>;
-  searchMemoryMachine: (query: string) => Promise<string>;
+  /** Fetches recent Memory Machine context and stages it for approval. Only accepted context is used in chat. */
+  syncContinuityContext: () => Promise<GateDecision | null>;
+  /** Stages one-reply Memory Machine search results; resolves to the text only if the user accepts. */
+  searchMemoryMachineForTurn: (query: string) => Promise<string>;
   addMessage: (role: MessageRole, text: string, id?: string, createdAt?: string) => Promise<boolean>;
   savePendingReply: (reply: PendingChatReply) => Promise<boolean>;
   clearPendingReply: () => Promise<boolean>;
@@ -259,6 +288,26 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+const TARGET_TITLES: Record<UpdateTarget, string> = {
+  persona: 'Change the persona',
+  memories: 'Change saved memories',
+  conversationVault: 'Change the conversation vault',
+  provider: 'Change the model link',
+  credentials: 'Change the model API key',
+  memoryMachineLink: 'Change the Memory Machine link',
+  continuityContext: 'Update continuity context from Memory Machine',
+  turnContext: 'Use Memory Machine search results for this reply',
+  systemPromptTemplate: 'Update the system prompt template',
+  messages: 'Change the chat thread',
+  everything: 'Replace all companion data',
+};
+
+function pick(data: CrashPadData, keys: readonly (keyof CrashPadData)[]) {
+  const out: Record<string, unknown> = {};
+  keys.forEach((key) => { out[key] = data[key]; });
+  return out;
+}
+
 export function CrashPadProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<CrashPadData>(emptyCrashPadData);
   const [pendingReply, setPendingReply] = useState<PendingChatReply | null>(null);
@@ -269,8 +318,12 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   const [hasMemoryMachineToken, setHasMemoryMachineToken] = useState(false);
   const [memoryMachineError, setMemoryMachineError] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState('');
+  const [pendingUpdates, setPendingUpdates] = useState<AiPendingUpdate[]>([]);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
   const currentRef = useRef<CrashPadData>(emptyCrashPadData);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const loadedRef = useRef(false);
+  const secretsRef = useRef({ apiKey: '', memoryMachineUrl: '', hasMemoryMachineToken: false });
 
   useEffect(() => {
     let active = true;
@@ -311,12 +364,17 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       if (Platform.OS !== 'web') {
         try {
           const savedKey = await SecureStore.getItemAsync(SECURE_API_KEY);
-          if (active && savedKey) setApiKey(savedKey);
+          if (active && savedKey) {
+            setApiKey(savedKey);
+            secretsRef.current.apiKey = savedKey;
+          }
           const savedMemoryUrl = await AsyncStorage.getItem(MEMORY_MACHINE_URL_KEY);
           const savedMemoryToken = await SecureStore.getItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
           if (active) {
             setMemoryMachineUrl(savedMemoryUrl ?? '');
             setHasMemoryMachineToken(Boolean(savedMemoryToken));
+            secretsRef.current.memoryMachineUrl = savedMemoryUrl ?? '';
+            secretsRef.current.hasMemoryMachineToken = Boolean(savedMemoryToken);
           }
         } catch {
           if (active) {
@@ -325,7 +383,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      if (active) setIsLoading(false);
+      if (active) {
+        loadedRef.current = true;
+        setIsLoading(false);
+      }
     };
     void load();
     return () => {
@@ -333,40 +394,178 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const commit = useCallback(
-    (transform: (current: CrashPadData) => CrashPadData) => {
-      const write = queueRef.current.then(async () => {
-        if (isLoading) return false;
-        const next = transform(currentRef.current);
-        try {
-          await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-          currentRef.current = next;
-          setData(next);
-          setError(null);
-          return true;
-        } catch {
-          setError('Could not save to this device. Your latest change was not saved.');
-          return false;
-        }
-      });
-      queueRef.current = write.then(
-        () => undefined,
-        () => undefined,
-      );
-      return write;
-    },
-    [isLoading],
+  /**
+   * Low-level persistence. PRIVATE: only `applyAcceptedUpdate` (AI state, after Accept)
+   * and `writeMessages` (chat thread only) may call it.
+   */
+  const persist = useCallback((transform: (current: CrashPadData) => CrashPadData) => {
+    const write = queueRef.current.then(async () => {
+      if (!loadedRef.current) return false;
+      const next = transform(currentRef.current);
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        currentRef.current = next;
+        setData(next);
+        setError(null);
+        return true;
+      } catch {
+        setError('Could not save to this device. Your latest change was not saved.');
+        return false;
+      }
+    });
+    queueRef.current = write.then(() => undefined, () => undefined);
+    return write;
+  }, []);
+
+  /** Chat-thread-only writer. It cannot touch any AI-shaping field. */
+  const writeMessages = useCallback(
+    (transform: (messages: ChatMessage[]) => ChatMessage[]) =>
+      persist((current) => ({ ...current, messages: transform(current.messages) })),
+    [persist],
   );
 
+  /** The single place where an accepted update is applied. */
+  const applyAcceptedUpdate = useCallback(async (update: AiPendingUpdate): Promise<boolean> => {
+    const payload = update.payload;
+    switch (payload.kind) {
+      case 'data':
+        return persist((current) => ({ ...current, ...payload.next }));
+      case 'turnContext':
+        return true; // Nothing is stored; the caller uses the text for one reply only.
+      case 'apiKey': {
+        if (Platform.OS === 'web') {
+          setCredentialError('API keys can only be stored securely in the native iOS or Android app.');
+          return false;
+        }
+        try {
+          if (payload.value) await SecureStore.setItemAsync(SECURE_API_KEY, payload.value);
+          else await SecureStore.deleteItemAsync(SECURE_API_KEY);
+          secretsRef.current.apiKey = payload.value;
+          setApiKey(payload.value);
+          setCredentialError(null);
+          return true;
+        } catch {
+          setCredentialError('Could not update the API key in this device’s secure storage.');
+          return false;
+        }
+      }
+      case 'memoryMachine': {
+        if (Platform.OS === 'web') {
+          setMemoryMachineError('Memory Machine credentials can only be stored securely in the native iOS or Android app.');
+          return false;
+        }
+        try {
+          if (payload.clearToken) await SecureStore.deleteItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
+          else if (payload.token) await SecureStore.setItemAsync(SECURE_MEMORY_MACHINE_TOKEN, payload.token);
+          if (payload.url) await AsyncStorage.setItem(MEMORY_MACHINE_URL_KEY, payload.url);
+          else await AsyncStorage.removeItem(MEMORY_MACHINE_URL_KEY);
+          const hasToken = payload.clearToken ? false : payload.token ? true : secretsRef.current.hasMemoryMachineToken;
+          secretsRef.current.memoryMachineUrl = payload.url;
+          secretsRef.current.hasMemoryMachineToken = hasToken;
+          setMemoryMachineUrl(payload.url);
+          setHasMemoryMachineToken(hasToken);
+          setMemoryMachineError(null);
+          return true;
+        } catch (cause) {
+          setMemoryMachineError(cause instanceof Error ? cause.message : 'Memory Machine settings could not be saved.');
+          return false;
+        }
+      }
+      default:
+        return false;
+    }
+  }, [persist]);
+
+  const versionOf = useCallback((update: Pick<AiPendingUpdate, 'target' | 'payload'>) => {
+    const payload = update.payload;
+    switch (payload.kind) {
+      case 'data':
+        return fingerprint(pick(currentRef.current, Object.keys(payload.next) as (keyof CrashPadData)[]));
+      case 'apiKey':
+        return fingerprint(secretsRef.current.apiKey);
+      case 'memoryMachine':
+        return fingerprint([secretsRef.current.memoryMachineUrl, secretsRef.current.hasMemoryMachineToken]);
+      default:
+        return 'ephemeral';
+    }
+  }, []);
+
+  const applyRef = useRef(applyAcceptedUpdate);
+  applyRef.current = applyAcceptedUpdate;
+  const versionRef = useRef(versionOf);
+  versionRef.current = versionOf;
+  const gateRef = useRef<UpdateGate<AiUpdatePayload> | null>(null);
+  if (!gateRef.current) {
+    gateRef.current = createUpdateGate<AiUpdatePayload>({
+      applyUpdate: (update) => applyRef.current(update),
+      versionOf: (update) => versionRef.current(update),
+    });
+  }
+  const gate = gateRef.current;
+
+  useEffect(() => gate.subscribe(() => setPendingUpdates([...gate.getPending()])), [gate]);
+
+  /**
+   * Stage a change and wait for the user's decision. Resolves true only on Accept.
+   * No change: resolves true immediately (nothing to apply).
+   */
+  const propose = useCallback(
+    async (source: UpdateSource, target: UpdateTarget, changes: FieldChange[], payload: AiUpdatePayload, title?: string) => {
+      if (!loadedRef.current) return false;
+      const update = gate.stageUpdate({ source, target, title: title ?? TARGET_TITLES[target], changes, payload });
+      if (!update) return true;
+      const decision = await gate.waitForDecision(update.id);
+      if (decision.status === 'stale') {
+        setGateNotice('That change was not applied because the data changed after it was proposed. Make the change again to review it.');
+      }
+      return decision.status === 'accepted';
+    },
+    [gate],
+  );
+
+  const proposeData = useCallback(
+    (source: UpdateSource, target: UpdateTarget, next: Partial<CrashPadData>, title?: string) => {
+      const changes = diffState(currentRef.current, next);
+      return propose(source, target, changes, { kind: 'data', next }, title);
+    },
+    [propose],
+  );
+
+  const acceptUpdate = useCallback(async (id: string) => {
+    const decision = await gate.accept(id);
+    if (decision.status === 'failed') setGateNotice('The change could not be applied. It is still waiting; try Accept again or Reject it.');
+    return decision;
+  }, [gate]);
+  const rejectUpdate = useCallback((id: string, how: 'rejected' | 'dismissed' = 'rejected') => gate.reject(id, how), [gate]);
+  const clearGateNotice = useCallback(() => setGateNotice(null), []);
+
+  // App update: a newer bundled system-prompt template is staged, never auto-applied.
+  useEffect(() => {
+    if (isLoading) return;
+    const accepted = currentRef.current.promptTemplateVersion ?? 1;
+    if (accepted >= CURRENT_PROMPT_TEMPLATE_VERSION) return;
+    const before = describeTemplate(PROMPT_TEMPLATES[accepted] ?? PROMPT_TEMPLATES[1]);
+    const after = describeTemplate(PROMPT_TEMPLATES[CURRENT_PROMPT_TEMPLATE_VERSION]);
+    const changes = [
+      ...diffState(currentRef.current, { promptTemplateVersion: CURRENT_PROMPT_TEMPLATE_VERSION }),
+      ...[textChange('systemPromptTemplate', 'System prompt structure', before, after)].filter((c): c is FieldChange => !!c),
+    ];
+    void propose('app-update', 'systemPromptTemplate', changes, {
+      kind: 'data',
+      next: { promptTemplateVersion: CURRENT_PROMPT_TEMPLATE_VERSION },
+    });
+  }, [isLoading, propose]);
+
   const addMessage = useCallback(
-    (role: MessageRole, text: string, id = makeId(), createdAt = new Date().toISOString()) =>
-      commit((current) => ({
-        ...current,
-        messages: current.messages.some((message) => message.id === id)
-          ? current.messages
-          : [...current.messages, { id, role, text, createdAt }],
-      })),
-    [commit],
+    (role: MessageRole, text: string, id = makeId(), createdAt = new Date().toISOString()) => {
+      const transform = (messages: ChatMessage[]) =>
+        messages.some((message) => message.id === id) ? messages : [...messages, { id, role, text, createdAt }];
+      if (GATE_CHAT_MESSAGES) {
+        return proposeData(role === 'user' ? 'user' : 'companion', 'messages', { messages: transform(currentRef.current.messages) });
+      }
+      return writeMessages(transform);
+    },
+    [writeMessages, proposeData],
   );
 
   const savePendingReply = useCallback(async (reply: PendingChatReply) => {
@@ -394,60 +593,55 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteMessage = useCallback(
-    (id: string) => commit((current) => ({
-      ...current,
-      messages: current.messages.filter((message) => message.id !== id),
-    })),
-    [commit],
+    (id: string) => {
+      const transform = (messages: ChatMessage[]) => messages.filter((message) => message.id !== id);
+      if (GATE_CHAT_MESSAGES) {
+        return proposeData('user', 'messages', { messages: transform(currentRef.current.messages) });
+      }
+      return writeMessages(transform);
+    },
+    [writeMessages, proposeData],
   );
 
   const saveMemory = useCallback(
-    (memory: Omit<MemoryNote, 'id' | 'updatedAt'>, id?: string) =>
-      commit((current) => {
-        const saved: MemoryNote = { ...memory, id: id ?? makeId(), updatedAt: new Date().toISOString() };
-        return {
-          ...current,
-          memories: id
-            ? current.memories.map((item) => (item.id === id ? saved : item))
-            : [saved, ...current.memories],
-        };
-      }),
-    [commit],
+    (memory: Omit<MemoryNote, 'id' | 'updatedAt'>, id?: string) => {
+      const saved: MemoryNote = { ...memory, id: id ?? makeId(), updatedAt: new Date().toISOString() };
+      const current = currentRef.current.memories;
+      const memories = id ? current.map((item) => (item.id === id ? saved : item)) : [saved, ...current];
+      return proposeData('user', 'memories', { memories });
+    },
+    [proposeData],
   );
 
   const toggleMemoryPin = useCallback(
-    (id: string) => commit((current) => ({
-      ...current,
-      memories: current.memories.map((memory) =>
-        memory.id === id
-          ? { ...memory, pinned: !memory.pinned, updatedAt: new Date().toISOString() }
-          : memory,
+    (id: string) => proposeData('user', 'memories', {
+      memories: currentRef.current.memories.map((memory) =>
+        memory.id === id ? { ...memory, pinned: !memory.pinned, updatedAt: new Date().toISOString() } : memory,
       ),
-    })),
-    [commit],
+    }),
+    [proposeData],
   );
 
   const deleteMemory = useCallback(
-    (id: string) => commit((current) => ({
-      ...current,
-      memories: current.memories.filter((memory) => memory.id !== id),
-    })),
-    [commit],
+    (id: string) => proposeData('user', 'memories', {
+      memories: currentRef.current.memories.filter((memory) => memory.id !== id),
+    }),
+    [proposeData],
   );
 
   const savePersona = useCallback(
-    (persona: PersonaProfile) => commit((current) => ({ ...current, persona })),
-    [commit],
+    (persona: PersonaProfile) => proposeData('user', 'persona', { persona }),
+    [proposeData],
   );
 
   const saveProvider = useCallback(
-    (provider: ProviderSettings) => commit((current) => ({ ...current, provider })),
-    [commit],
+    (provider: ProviderSettings) => proposeData('user', 'provider', { provider }),
+    [proposeData],
   );
 
   const saveConversationVault = useCallback(
-    (conversationVault: string) => commit((current) => ({ ...current, conversationVault })),
-    [commit],
+    (conversationVault: string) => proposeData('user', 'conversationVault', { conversationVault }),
+    [proposeData],
   );
 
   const saveApiKey = useCallback(async (key: string) => {
@@ -455,69 +649,56 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       setCredentialError('API keys can only be stored securely in the native iOS or Android app.');
       return false;
     }
-    try {
-      await SecureStore.setItemAsync(SECURE_API_KEY, key.trim());
-      setApiKey(key.trim());
-      setCredentialError(null);
-      return true;
-    } catch {
-      setCredentialError('Could not save the API key to this device’s secure storage.');
-      return false;
-    }
-  }, []);
+    const value = key.trim();
+    const had = Boolean(secretsRef.current.apiKey);
+    const replaced = had && value !== secretsRef.current.apiKey;
+    const change = secretChange('credentials.apiKey', 'Model link › API key', had, Boolean(value), replaced);
+    return propose('user', 'credentials', change ? [change] : [], { kind: 'apiKey', value });
+  }, [propose]);
 
   const clearApiKey = useCallback(async () => {
     if (Platform.OS === 'web') {
       setCredentialError('API keys can only be managed in the native iOS or Android app.');
       return false;
     }
-    try {
-      await SecureStore.deleteItemAsync(SECURE_API_KEY);
-      setApiKey('');
-      setCredentialError(null);
-      return true;
-    } catch {
-      setCredentialError('Could not remove the API key from secure storage.');
-      return false;
-    }
-  }, []);
+    const change = secretChange('credentials.apiKey', 'Model link › API key', Boolean(secretsRef.current.apiKey), false);
+    return propose('user', 'credentials', change ? [change] : [], { kind: 'apiKey', value: '' });
+  }, [propose]);
 
   const saveMemoryMachineConnection = useCallback(async (url: string, tokenDraft: string) => {
     if (Platform.OS === 'web') {
       setMemoryMachineError('Memory Machine credentials can only be stored securely in the native iOS or Android app.');
       return false;
     }
+    let normalizedUrl: string;
     try {
-      const normalizedUrl = url.trim() ? normalizeMemoryMachineUrl(url) : '';
-      const token = tokenDraft.trim();
-      if (token) await SecureStore.setItemAsync(SECURE_MEMORY_MACHINE_TOKEN, token);
-      if (normalizedUrl) await AsyncStorage.setItem(MEMORY_MACHINE_URL_KEY, normalizedUrl);
-      else await AsyncStorage.removeItem(MEMORY_MACHINE_URL_KEY);
-      setMemoryMachineUrl(normalizedUrl);
-      if (token) setHasMemoryMachineToken(true);
-      setMemoryMachineError(null);
-      return true;
+      normalizedUrl = url.trim() ? normalizeMemoryMachineUrl(url) : '';
     } catch (cause) {
       setMemoryMachineError(cause instanceof Error ? cause.message : 'Memory Machine settings could not be saved.');
       return false;
     }
-  }, []);
+    const token = tokenDraft.trim();
+    const changes: FieldChange[] = [];
+    const urlChange = textChange('memoryMachine.url', 'Memory Machine › Address', secretsRef.current.memoryMachineUrl, normalizedUrl);
+    if (urlChange) changes.push(urlChange);
+    const had = secretsRef.current.hasMemoryMachineToken;
+    const tokenChange = secretChange('memoryMachine.token', 'Memory Machine › Access token', had, had || Boolean(token), Boolean(token) && had);
+    if (tokenChange) changes.push(tokenChange);
+    return propose('user', 'memoryMachineLink', changes, {
+      kind: 'memoryMachine', url: normalizedUrl, token: token || null, clearToken: false,
+    });
+  }, [propose]);
 
   const clearMemoryMachineToken = useCallback(async () => {
     if (Platform.OS === 'web') {
       setMemoryMachineError('Memory Machine credentials can only be managed in the native iOS or Android app.');
       return false;
     }
-    try {
-      await SecureStore.deleteItemAsync(SECURE_MEMORY_MACHINE_TOKEN);
-      setHasMemoryMachineToken(false);
-      setMemoryMachineError(null);
-      return true;
-    } catch {
-      setMemoryMachineError('Could not remove the Memory Machine token from secure storage.');
-      return false;
-    }
-  }, []);
+    const change = secretChange('memoryMachine.token', 'Memory Machine › Access token', secretsRef.current.hasMemoryMachineToken, false);
+    return propose('user', 'memoryMachineLink', change ? [change] : [], {
+      kind: 'memoryMachine', url: secretsRef.current.memoryMachineUrl, token: null, clearToken: true,
+    });
+  }, [propose]);
 
   const readMemoryMachineToken = useCallback(async () => {
     if (Platform.OS === 'web') throw new Error('Memory Machine credentials are only available in the native iOS or Android app.');
@@ -540,36 +721,52 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     }
   }, [memoryMachineUrl, readMemoryMachineToken]);
 
-  const loadRecentMemoryContext = useCallback(async () => {
+  const syncContinuityContext = useCallback(async (): Promise<GateDecision | null> => {
     try {
       if (!memoryMachineUrl) throw new Error('Enter the Memory Machine HTTPS address first.');
       const token = await readMemoryMachineToken();
       const messages = await fetchRecentMessages(memoryMachineUrl, token, 40);
       setMemoryMachineError(null);
-      return formatRecentMessages(messages);
+      const context = formatRecentMessages(messages);
+      if (context === (currentRef.current.continuityContext ?? '')) return null;
+      // Do not stack duplicate proposals for the same continuity snapshot.
+      if (gate.getPending().some((item) => item.target === 'continuityContext' && item.payload.kind === 'data' && item.payload.next.continuityContext === context)) {
+        return null;
+      }
+      const accepted = await proposeData('memory-machine', 'continuityContext', { continuityContext: context });
+      return { id: 'continuity', status: accepted ? 'accepted' : 'rejected' };
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Could not load recent Memory Machine conversations.';
       setMemoryMachineError(message);
       throw new Error(message);
     }
-  }, [memoryMachineUrl, readMemoryMachineToken]);
+  }, [memoryMachineUrl, readMemoryMachineToken, proposeData, gate]);
 
-  const searchMemoryMachine = useCallback(async (query: string) => {
+  const searchMemoryMachineForTurn = useCallback(async (query: string) => {
     try {
       if (!memoryMachineUrl) throw new Error('Enter the Memory Machine HTTPS address first.');
       const token = await readMemoryMachineToken();
-      const result = await searchMemories(memoryMachineUrl, token, query);
+      const result = (await searchMemories(memoryMachineUrl, token, query)).trim();
       setMemoryMachineError(null);
-      return result;
+      if (!result) return '';
+      const change = textChange('turnContext', 'Memory search results (this reply only, not saved)', '', result);
+      const accepted = await propose('memory-machine', 'turnContext', change ? [change] : [], { kind: 'turnContext', text: result });
+      return accepted ? result : '';
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Memory search failed.';
       setMemoryMachineError(message);
       throw new Error(message);
     }
-  }, [memoryMachineUrl, readMemoryMachineToken]);
+  }, [memoryMachineUrl, readMemoryMachineToken, propose]);
 
-  const replaceData = useCallback((next: CrashPadData) => commit(() => next), [commit]);
-  const clearData = useCallback(() => commit(() => emptyCrashPadData), [commit]);
+  const replaceData = useCallback(
+    (next: CrashPadData) => proposeData('restore', 'everything', { ...next }, 'Restore a backup'),
+    [proposeData],
+  );
+  const clearData = useCallback(
+    () => proposeData('user', 'everything', { ...emptyCrashPadData, continuityContext: '' }, 'Clear all saved companion data'),
+    [proposeData],
+  );
 
   const createBackup = useCallback(
     () =>
@@ -594,11 +791,16 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       memoryMachineUrl,
       hasMemoryMachineToken,
       memoryMachineError,
+      pendingUpdates,
+      acceptUpdate,
+      rejectUpdate,
+      gateNotice,
+      clearGateNotice,
       saveMemoryMachineConnection,
       clearMemoryMachineToken,
       testMemoryMachineConnection,
-      loadRecentMemoryContext,
-      searchMemoryMachine,
+      syncContinuityContext,
+      searchMemoryMachineForTurn,
       addMessage,
       savePendingReply,
       clearPendingReply,
@@ -616,35 +818,12 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       createBackup,
     }),
     [
-      data,
-      pendingReply,
-      isLoading,
-      error,
-      credentialError,
-      memoryMachineUrl,
-      hasMemoryMachineToken,
-      memoryMachineError,
-      apiKey,
-      addMessage,
-      savePendingReply,
-      clearPendingReply,
-      deleteMessage,
-      saveMemory,
-      toggleMemoryPin,
-      deleteMemory,
-      savePersona,
-      saveProvider,
-      saveConversationVault,
-      saveApiKey,
-      clearApiKey,
-      saveMemoryMachineConnection,
-      clearMemoryMachineToken,
-      testMemoryMachineConnection,
-      loadRecentMemoryContext,
-      searchMemoryMachine,
-      replaceData,
-      clearData,
-      createBackup,
+      data, pendingReply, isLoading, error, credentialError, apiKey, memoryMachineUrl, hasMemoryMachineToken,
+      memoryMachineError, pendingUpdates, acceptUpdate, rejectUpdate, gateNotice, clearGateNotice,
+      saveMemoryMachineConnection, clearMemoryMachineToken, testMemoryMachineConnection, syncContinuityContext,
+      searchMemoryMachineForTurn, addMessage, savePendingReply, clearPendingReply, deleteMessage, saveMemory,
+      toggleMemoryPin, deleteMemory, savePersona, saveProvider, saveConversationVault, saveApiKey, clearApiKey,
+      replaceData, clearData, createBackup,
     ],
   );
 

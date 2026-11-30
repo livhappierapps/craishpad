@@ -5,6 +5,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { CrashPadProvider } from '@/data/CrashPadContext';
+import { UpdateApprovalHost } from '@/components/UpdateApprovalPrompt';
 import { StatusBar } from 'expo-status-bar';
 import {
   Inter_400Regular,
@@ -54,6 +55,7 @@ export default function RootLayout() {
               <CrashPadProvider>
                 <StatusBar style="light" />
                 <RootLayoutNav />
+                <UpdateApprovalHost />
               </CrashPadProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>

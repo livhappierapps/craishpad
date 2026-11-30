@@ -7,6 +7,7 @@ CrAIshPad is a native companion app (Expo / React Native) for people who want a 
 | Path | What it is |
 | --- | --- |
 | `app/`, `components/`, `constants/`, `data/`, `hooks/`, `services/` | Expo 57 + Expo Router app (Chat, Persona, Memories, Link, Backup tabs). Kept at the repo root so Expo/EAS need no monorepo config. |
+| `services/updateGate/`, `components/UpdateApprovalPrompt.tsx` | Mandatory AI-update approval gate: every change to persona, memories, settings, credentials, continuity context or prompt template is staged and needs an explicit Accept. See `docs/UPDATE_GATE.md`. |
 | `services/memoryMachine.ts` | Memory Machine continuity bridge (recent-context fetch + MCP memory search). Not live until the service owner registers this client. |
 | `assets/craishpad-native-icon.png` | App icon / splash. |
 | `server/` | Self-contained pnpm workspace: Express 5 API server (`artifacts/api-server`) plus shared libs (`lib/api-spec`, `lib/api-zod`, `lib/api-client-react`, `lib/db`) and `scripts/`. Rescued from Replit. Not needed by the app's first build. |
@@ -19,6 +20,7 @@ CrAIshPad is a native companion app (Expo / React Native) for people who want a 
 pnpm install
 pnpm start            # Expo dev server (Expo Go / dev client)
 pnpm typecheck
+pnpm test            # Jest unit tests (update-approval gate, diffs, write-path guard)
 npx expo export       # production JS bundles for ios/android/web
 ```
 
