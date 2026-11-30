@@ -32,7 +32,7 @@ Residual risk: deleted storage may linger in flash until overwritten; this canno
 ## Backups
 
 - **Only encrypted export exists.** The plaintext Share sheet and clipboard backup paths were removed, as was the Persona screen's "copy prompt" clipboard action (the prompt preview is no longer selectable).
-- `.cpbackup` envelope: `{ format: "craishpad-backup", v: 1, edition, createdAt, kdf: { alg: "scrypt", N, r, p }, salt, alg: "A256GCM", nonce, ct }`, passphrase ≥ 12 characters. scrypt N=2^15, r=8, p=1 (stored per file so it can be raised). The temp file is deleted after sharing. API keys are never included.
+- `.cpbackup` envelope: `{ format: "craishpad-backup", v: 1, edition, createdAt, kdf: { alg: "scrypt", N, r, p }, salt, alg: "A256GCM", nonce, ct }`, passphrase ≥ 12 characters. scrypt N=2^15, r=8, p=1 (stored per file so it can be raised). The temp file is deleted after sharing. Face and mood photos are included inside the ciphertext; API keys are never included.
 - **Import** (file picker or paste): decrypt → validate → staged as a gated **restore** (VaultChrome prompt). Older unencrypted v1 JSON backups can still be imported (also gated) so earlier builds' data can move in. A private-edition backup cannot be imported into the public edition.
 
 ## Logs

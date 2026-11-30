@@ -69,6 +69,14 @@ describe('AI state write paths', () => {
     expect(block('proposeAvatarChanges')).toMatch(/propose\('user', 'appearance'/);
   });
 
+  it('restore and Clear data include faces in the same gated decision', () => {
+    expect(block('clearData')).toMatch(/proposeDataAndAvatars\('user',[\s\S]*removeAllAvatars\(\)/);
+    expect(block('restoreBackup')).toMatch(/proposeDataAndAvatars\('restore',[\s\S]*replaceAllAvatars\(avatars\)/);
+    expect(block('importEncryptedBackup')).toMatch(/restoreBackup\(imported\.data, imported\.avatars\)/);
+    expect(block('exportEncryptedBackup')).toMatch(/avatars: avatarsRef\.current/);
+    expect(block('proposeDataAndAvatars')).toMatch(/propose\(source, 'everything'/);
+  });
+
   it('credential secrets are only written after Accept', () => {
     const writers = callbacks().filter((cb) => /secureKV\.(setItem|deleteItem)/.test(cb.body)).map((cb) => cb.name);
     expect(writers).toEqual(['applyAcceptedUpdate']);

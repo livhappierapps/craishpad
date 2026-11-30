@@ -9,6 +9,7 @@ import { bytesToUtf8, fromBase64, toBase64, utf8ToBytes, wipe } from './bytes';
 import { NONCE_BYTES, type RandomSource } from './aead';
 import { DEFAULT_SCRYPT, SALT_BYTES, deriveKey, isScryptParams, type ScryptParams } from './kdf';
 import { parseBackup, validateCrashPadData, type CrashPadData } from '@/data/schema';
+import { avatarFromJpegBase64, isAvatarSlot, type AvatarSet } from '@/services/avatar/image';
 
 export const BACKUP_FORMAT = 'craishpad-backup';
 export const BACKUP_EXTENSION = 'cpbackup';
@@ -55,7 +56,7 @@ export function passphraseProblem(passphrase: string): string | null {
 export async function encryptBackup(
   data: CrashPadData,
   passphrase: string,
-  options: { edition: string; random: RandomSource; kdf?: ScryptParams; now?: () => string },
+  options: { edition: string; random: RandomSource; kdf?: ScryptParams; now?: () => string; avatars?: AvatarSet },
 ): Promise<string> {
   const problem = passphraseProblem(passphrase);
   if (problem) throw new BackupError(problem, 'passphrase');
@@ -64,7 +65,9 @@ export async function encryptBackup(
   const nonce = options.random(NONCE_BYTES);
   const key = await deriveKey(passphrase, salt, kdf);
   try {
-    const payload = utf8ToBytes(JSON.stringify({ product: 'craishpad', version: 1, data }));
+    // Face/mood photos ride inside the same ciphertext (never in the clear envelope).
+    const avatars = options.avatars && Object.keys(options.avatars).length ? options.avatars : undefined;
+    const payload = utf8ToBytes(JSON.stringify({ product: 'craishpad', version: 1, data, ...(avatars ? { avatars } : {}) }));
     const ct = gcm(key, nonce, backupAad(options.edition)).encrypt(payload);
     const envelope: EncryptedBackup = {
       format: BACKUP_FORMAT,
@@ -83,7 +86,42 @@ export async function encryptBackup(
   }
 }
 
+export interface BackupContents {
+  data: CrashPadData;
+  /** null: the backup has no face section (older backups) — leave faces alone on restore. */
+  avatars: AvatarSet | null;
+}
+
+/**
+ * Re-validate every image from the file: known slot, real JPEG, within the 300 KB cap. The
+ * hash is recomputed from the bytes, never trusted from the file.
+ */
+function parseAvatars(value: unknown): AvatarSet | null {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BackupError('The backup’s face photos are not valid.', 'content');
+  }
+  const out: AvatarSet = {};
+  for (const [slot, image] of Object.entries(value as Record<string, unknown>)) {
+    const base64 = image && typeof image === 'object' ? (image as Record<string, unknown>).base64 : undefined;
+    const width = image && typeof image === 'object' ? (image as Record<string, unknown>).width : undefined;
+    if (!isAvatarSlot(slot) || typeof base64 !== 'string' || typeof width !== 'number' || width < 1 || width > 768) {
+      throw new BackupError('The backup’s face photos are not valid.', 'content');
+    }
+    try {
+      out[slot] = avatarFromJpegBase64(base64, Math.floor(width));
+    } catch {
+      throw new BackupError('A face photo in the backup is not a valid JPEG or is over the 300 KB limit.', 'content');
+    }
+  }
+  return out;
+}
+
 export async function decryptBackup(text: string, passphrase: string, options: { edition: string }): Promise<CrashPadData> {
+  return (await decryptBackupContents(text, passphrase, options)).data;
+}
+
+export async function decryptBackupContents(text: string, passphrase: string, options: { edition: string }): Promise<BackupContents> {
   let envelope: EncryptedBackup;
   try {
     envelope = JSON.parse(text);
@@ -105,7 +143,14 @@ export async function decryptBackup(text: string, passphrase: string, options: {
   } finally {
     wipe(key);
   }
-  const data = parseBackup(bytesToUtf8(plaintext));
+  const json = bytesToUtf8(plaintext);
+  const data = parseBackup(json);
   if (!data || !validateCrashPadData(data)) throw new BackupError('The backup decrypted but its contents are not valid.', 'content');
-  return data;
+  let root: Record<string, unknown> = {};
+  try {
+    root = JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    // parseBackup already accepted it
+  }
+  return { data, avatars: parseAvatars(root.avatars) };
 }

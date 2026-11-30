@@ -128,7 +128,7 @@ export default function VaultScreen() {
   const confirmClear = () =>
     Alert.alert(
       'Clear this device’s saved data?',
-      'You will see exactly what is removed and must Accept it. Make an encrypted backup first if you may want this data later.',
+      'This also removes the face and mood photos. You will see exactly what is removed and must Accept it. Make an encrypted backup first if you may want this data later.',
       [
         { text: 'Keep data', style: 'cancel' },
         { text: 'Review clearing', onPress: () => void clearData().then((ok) => ok && say('LOCAL DATA CLEARED')) },
@@ -170,7 +170,7 @@ export default function VaultScreen() {
           <ChromePanel>
             <SectionTitle>ENCRYPTED BACKUP</SectionTitle>
             <ChromeText muted>
-              Creates a .cpbackup file encrypted with a passphrase you choose (at least 12 characters). Without the passphrase nobody, including you, can open it. API keys are never included.
+              Creates a .cpbackup file encrypted with a passphrase you choose (at least 12 characters). Without the passphrase nobody, including you, can open it. Face and mood photos are included (encrypted); API keys are never included.
             </ChromeText>
             <ChromeInput value={exportPass} onChangeText={setExportPass} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Backup passphrase" accessibilityLabel="Backup passphrase" />
             <ChromeInput value={exportPass2} onChangeText={setExportPass2} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Repeat passphrase" accessibilityLabel="Repeat backup passphrase" />
