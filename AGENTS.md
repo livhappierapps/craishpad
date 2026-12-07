@@ -54,13 +54,10 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 
 ### Memory Machine
 
-- Production base: `https://the-memory-machine.replit.app`
-- MCP endpoint: `POST /api/mcp`
-- OAuth uses Authorization Code with PKCE S256 and the scopes `memories:read` and `memories:write`.
-- Authorization metadata is available at `/.well-known/oauth-authorization-server`; protected-resource metadata is at `/.well-known/oauth-protected-resource/api/mcp`.
-- The service currently validates Grok/xAI OAuth clients only. Do not impersonate Grok or bypass that check. The owner must support/register this app as a native public client before connection work can succeed.
-- Proposed app scheme/callback for owner approval: `craishpad://oauth/callback`.
-- Confirm live MCP tools and any conversation-history route from the owner’s published API contract before implementation. Do not assume routes or copy the Memory Machine project’s code.
+- The old Replit-hosted Memory Machine (`the-memory-machine.replit.app`) is retired and suspended; nothing here should call it.
+- The rebuilt Memory Machine API runs on Render at `https://memory-machine-api.onrender.com` (REST under `/v1/*`, Clerk-authenticated). It has no `/api/mcp` or OAuth endpoints.
+- The app's bridge (`services/memoryMachine.ts`) still targets the legacy MCP/OAuth routes (`POST /api/mcp`, scopes `memories:read` / `memories:write`, PKCE S256, proposed callback `craishpad://oauth/callback`) and is not connected to the rebuilt API. Do not claim it is live; a new client needs the owner's published contract and a native Clerk/OAuth path.
+- Do not impersonate Grok/xAI or bypass any client validation, and do not copy the Memory Machine project's code.
 
 ### AIs and Ears
 
@@ -69,7 +66,7 @@ Build a new **native Expo app** called **CrAIshPad** for a broad audience. It he
 
 ## Acceptance checklist
 
-- [ ] Expo app starts in a dedicated Replit project and has a working native preview.
+- [ ] Expo app starts locally (`pnpm start`) and has a working native preview.
 - [ ] Chat, persona, memories, and backups persist across app restarts.
 - [ ] Provider setup is self-service; keys never appear in logs, backups, or committed files.
 - [ ] Memory Machine and AIs and Ears remain clearly unconnected until their owners support and verify the native integration.
