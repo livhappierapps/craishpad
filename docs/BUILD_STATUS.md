@@ -25,9 +25,7 @@
 
 ## Known integration blockers
 
-- Memory Machine uses user-scoped OAuth with PKCE S256, but its current OAuth client validation only accepts Grok/xAI. The service owner must register/support the CrAIshPad native client (proposed callback `craishpad://oauth/callback`) before the app can connect.
-- The AIs and Ears public API documentation has not been provided.
-- Until those contracts are available, build local continuity and the model-provider connection independently; do not claim either service is live.
+Memory Machine and AIs and Ears are not connected; see "Integration state" in `AGENTS.md` (single source). Build local continuity and the model-provider connection independently.
 
 ## Implementation assumptions
 
