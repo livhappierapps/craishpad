@@ -3,7 +3,6 @@ import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Keyboard,
   Platform,
@@ -15,7 +14,8 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ErrorNotice, LocalNotice, NeonButton, Page } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, LocalNotice, NeonButton, Page } from '@/components/CrashPadUI';
+import { confirmAction } from '@/services/ui/dialogs';
 import { useCrashPad, type ChatMessage, type PendingChatReply } from '@/data/CrashPadContext';
 import { buildSystemPrompt } from '@/services/chatCompletion';
 import { AppearanceDock } from '@/components/appearance/AppearanceDock';
@@ -36,6 +36,8 @@ function MessageBubble({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Delete ${mine ? 'your' : 'the companion’s'} message`}
+      accessibilityHint="Asks before removing this message from the saved thread"
+      onPress={() => onDelete(message)}
       onLongPress={() => onDelete(message)}
       style={[styles.messageWrap, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}
       testID={`message-${message.id}`}
@@ -102,6 +104,17 @@ export default function ChatScreen() {
   const listData = useMemo(() => [...data.messages].reverse(), [data.messages]);
   const linked = secureStorageAvailable && hasApiKey && Boolean(data.provider.model.trim());
   const replyWaitingToSave = pendingReply ?? volatilePendingReply;
+  const sendBlockedReason = isLoading
+    ? 'Send is unavailable while the saved thread is loading.'
+    : !linked
+      ? 'Send is unavailable until a model is connected in the Link tab.'
+      : replyWaitingToSave
+        ? 'Send is paused until the reply above is saved. Tap “Retry saving reply”.'
+        : busy
+          ? 'Send is paused while your companion is replying.'
+          : !draft.trim()
+            ? 'Type a message to enable Send.'
+            : null;
 
   useEffect(() => {
     if (isLoading || !memoryMachineUrl || !hasMemoryMachineToken) {
@@ -120,16 +133,28 @@ export default function ChatScreen() {
   }, [isLoading, memoryMachineUrl, hasMemoryMachineToken, syncContinuityContext]);
 
   const confirmDelete = (message: ChatMessage) =>
-    Alert.alert('Remove this message?', 'This removes it from the saved thread on this device.', [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Remove', onPress: () => void deleteMessage(message.id) },
-    ]);
+    confirmAction('Remove this message?', 'This removes it from the saved thread on this device.', {
+      confirmLabel: 'Remove',
+      cancelLabel: 'Keep it',
+      destructive: true,
+      onConfirm: () => void deleteMessage(message.id),
+    });
 
   const send = async () => {
     const content = draft.trim();
-    if (!content || busy || isLoading) return;
-    if (replyWaitingToSave) return;
-    if (!linked) return;
+    if (busy || isLoading) return; // The button shows a spinner / loading state meanwhile.
+    if (!linked) {
+      setRequestError('Nothing was sent: add an API key and choose a model in the Link tab first.');
+      return;
+    }
+    if (replyWaitingToSave) {
+      setRequestError('Nothing was sent: a reply is still waiting to be saved. Tap “Retry saving reply” above first.');
+      return;
+    }
+    if (!content) {
+      setRequestError('Nothing was sent: type a message first.');
+      return;
+    }
 
     Keyboard.dismiss();
     if (captions.session.state === 'pending') captions.markRead();
@@ -138,6 +163,8 @@ export default function ChatScreen() {
     const localSave = await addMessage('user', content);
     if (!localSave) {
       setBusy(false);
+      // persist() reports storage failures itself; make sure the user always sees a reason.
+      setRequestError((current) => current || 'Your message was not saved, so nothing was sent. Your text is still in the box.');
       return;
     }
     setDraft('');
@@ -170,7 +197,14 @@ export default function ChatScreen() {
       });
       if (outcome.error) setRequestError(outcome.error);
       const received = outcome.text.trim();
-      if (!received) return;
+      if (!received) {
+        if (!outcome.error) {
+          setRequestError(outcome.interrupted
+            ? 'The reply was stopped before any text arrived. Your message is saved; send it again if you still want a reply.'
+            : 'The model returned an empty reply. Your message is saved; try sending again.');
+        }
+        return;
+      }
       // Partial replies (stopped or cut off) are kept, marked, never completed by guesswork.
       const reply = outcome.interrupted || outcome.error ? `${received}\n\n(Reply stopped before it finished.)` : received;
       const replyId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -190,7 +224,11 @@ export default function ChatScreen() {
   };
 
   const retrySavingReply = async () => {
-    if (!replyWaitingToSave || retryingReply) return;
+    if (retryingReply) return;
+    if (!replyWaitingToSave) {
+      setRequestError('There is no reply waiting to be saved.');
+      return;
+    }
     setRetryingReply(true);
     const saved = await addMessage(
       'companion',
@@ -327,7 +365,8 @@ export default function ChatScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send message"
-              accessibilityState={{ disabled: !draft.trim() || !linked || busy }}
+              accessibilityState={{ disabled: Boolean(sendBlockedReason) }}
+              accessibilityHint={sendBlockedReason ?? 'Sends your message to your companion'}
               disabled={!draft.trim() || !linked || busy || isLoading || Boolean(replyWaitingToSave)}
               onPress={() => void send()}
               style={({ pressed }) => [
@@ -342,6 +381,7 @@ export default function ChatScreen() {
               <Ionicons name="arrow-up" size={20} color={colors.primaryForeground} />
             </Pressable>
           </View>
+          <DisabledHint reason={sendBlockedReason} />
           <Text style={[styles.inputHint, { color: colors.mutedForeground }]}>
             Sends persona, memories, saved notes and the latest 30 messages to your chosen endpoint.
           </Text>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { AvatarSlot } from '@/components/appearance/AvatarSlot';
-import { ErrorNotice, LocalNotice, NeonButton } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, LocalNotice, NeonButton } from '@/components/CrashPadUI';
 import { useReduceMotion } from '@/components/VaultChrome';
 import { AVATAR_SLOT_LABELS, useCrashPad, type AppearancePrefs } from '@/data/CrashPadContext';
 import { useColors } from '@/hooks/useColors';
@@ -22,27 +22,51 @@ export function AppearanceSettings() {
   const [message, setMessage] = useState('');
   const native = vaultState === 'unlocked';
 
+  const unavailableReason = !native
+    ? 'Face photos are unavailable here: they need the iOS or Android app and an unlocked vault.'
+    : busy
+      ? 'Please wait: the face changes are waiting for your review.'
+      : null;
+
   const pick = async (slot: Slot) => {
     setMessage('');
     try {
       const { pickAvatarImage } = await import('@/services/avatar/picker');
       const image = await pickAvatarImage();
       if (image) setDraft((current) => ({ ...current, [slot]: image }));
+      else setMessage('No photo was chosen. Nothing changed.');
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : 'That photo could not be used.');
     }
   };
 
   const review = async () => {
-    if (!Object.keys(draft).length) return;
+    if (!Object.keys(draft).length) {
+      setMessage('There are no face changes to review.');
+      return;
+    }
     setBusy(true);
-    const ok = await proposeAvatarChanges(draft);
-    setBusy(false);
-    if (ok) setDraft({});
+    setMessage('');
+    try {
+      const ok = await proposeAvatarChanges(draft);
+      if (ok) setDraft({});
+      else setMessage('The face changes were not applied. Your saved face photos are unchanged; your choices are kept here so you can review them again.');
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'The face changes could not be reviewed. Nothing was changed.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const setPref = (key: keyof AppearancePrefs, value: boolean) =>
-    void saveAppearancePrefs({ ...appearancePrefs, [key]: value });
+  const setPref = (key: keyof AppearancePrefs, value: boolean) => {
+    setMessage('');
+    void saveAppearancePrefs({ ...appearancePrefs, [key]: value })
+      .then((ok) => {
+        // A failed save already shows its error on the Persona screen.
+        if (!ok) setMessage('That setting could not be saved. It is unchanged.');
+      })
+      .catch(() => setMessage('That setting could not be saved. It is unchanged.'));
+  };
 
   const shown = (slot: Slot) => (slot in draft ? draft[slot] ?? undefined : avatars[slot]);
   const pendingCount = Object.keys(draft).length;
@@ -62,6 +86,7 @@ export function AppearanceSettings() {
         />
         <View style={{ flex: 1, gap: 8 }}>
           <NeonButton label={shown('primary') ? 'Change face photo' : 'Choose a face photo'} icon="image-outline" color="cyan" onPress={() => void pick('primary')} disabled={!native || busy} />
+          <DisabledHint reason={unavailableReason} />
           {shown('primary') ? (
             <NeonButton label="Remove face photo" icon="trash-outline" color="pink" onPress={() => setDraft((c) => ({ ...c, primary: null }))} disabled={!native || busy} />
           ) : null}
@@ -84,7 +109,10 @@ export function AppearanceSettings() {
               accessibilityRole="button"
               accessibilityLabel={`${AVATAR_SLOT_LABELS[slot]}: ${image ? 'set, tap to replace' : 'not set, tap to choose'}`}
               onPress={() => void pick(slot)}
-              onLongPress={() => image && setDraft((c) => ({ ...c, [slot]: null }))}
+              onLongPress={() => {
+                if (image) setDraft((c) => ({ ...c, [slot]: null }));
+                else setMessage(`There is no ${AVATAR_SLOT_LABELS[slot]} photo to remove. Tap it to choose one.`);
+              }}
               disabled={!native || busy}
               style={[styles.mood, { borderColor: slot in draft ? colors.gold : colors.border }]}
             >

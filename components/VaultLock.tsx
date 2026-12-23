@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ChromeButton,
+  ChromeDisabledHint,
   ChromeHeading,
   ChromeInput,
   ChromeNotice,
@@ -22,7 +23,7 @@ export function VaultBoundary({ children }: { children: ReactNode }) {
 }
 
 function VaultLockScreen() {
-  const { vaultState, unlockMode, unlockWithDevice, unlockWithPasscode, vaultError, vaultNotice } = useCrashPad();
+  const { vaultState, unlockMode, unlockWithDevice, unlockWithPasscode, retryVault, vaultError, vaultNotice } = useCrashPad();
   const [passcode, setPasscode] = useState('');
   const [busy, setBusy] = useState(false);
   const autoTried = useRef(false);
@@ -90,7 +91,21 @@ function VaultLockScreen() {
                 void unlockWithPasscode(passcode).then((ok) => ok && setPasscode('')).finally(() => setBusy(false));
               }}
             />
+            <ChromeDisabledHint reason={!busy && !passcode ? 'Enter your vault passcode to enable Unlock.' : null} />
           </>
+        ) : null}
+        {vaultState === 'error' ? (
+          <ChromeButton
+            label={busy ? 'Trying again…' : 'Try again'}
+            icon="refresh-outline"
+            accent="purpleGold"
+            disabled={busy}
+            onPress={() => {
+              setBusy(true);
+              void retryVault().finally(() => setBusy(false));
+            }}
+            testID="vault-retry"
+          />
         ) : null}
       </ChromePanel>
     </VaultChromeScreen>

@@ -131,6 +131,9 @@ export async function decryptBackupContents(text: string, passphrase: string, op
   if (!envelope || envelope.format !== BACKUP_FORMAT || envelope.v !== 1 || envelope.alg !== 'A256GCM' || !isScryptParams(envelope.kdf)) {
     throw new BackupError('That file is not a supported CrAIshPad encrypted backup.', 'format');
   }
+  if (typeof envelope.salt !== 'string' || typeof envelope.nonce !== 'string' || typeof envelope.ct !== 'string') {
+    throw new BackupError('That backup file is damaged: part of it is missing. Nothing was restored.', 'format');
+  }
   if (envelope.edition === 'private' && options.edition !== 'private') {
     throw new BackupError('Backups from the private edition cannot be imported into this edition.', 'edition');
   }

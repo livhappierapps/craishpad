@@ -15,7 +15,9 @@ import { resolveChatEndpoint } from '@/services/providers/registry';
 import { GATE_CHAT_MESSAGES } from '@/constants/updateGate';
 import {
   emptyCrashPadData,
+  isPendingChatReply,
   parseBackup,
+  validateCrashPadData,
   type ChatMessage,
   type CrashPadData,
   type MemoryNote,
@@ -58,6 +60,14 @@ import {
 import type { UnlockMode } from '@/services/vault/types';
 
 export * from '@/data/schema';
+
+/** Saved vault contents decrypted but failed validation. Never overwritten automatically. */
+class VaultContentError extends Error {
+  constructor(readonly record: string) {
+    super('Saved vault contents are damaged.');
+    this.name = 'VaultContentError';
+  }
+}
 
 /** Device-only SecureStore names for credentials (edition-scoped). */
 export const SECRET_KEYS = {
@@ -127,6 +137,8 @@ interface CrashPadContextValue {
   unlockWithDevice: () => Promise<boolean>;
   unlockWithPasscode: (passcode: string) => Promise<boolean>;
   lockNow: () => void;
+  /** After a vault error: lock again if the lock mode is known, otherwise retry opening the vault. */
+  retryVault: () => Promise<void>;
   enablePasscode: (passcode: string) => Promise<boolean>;
   disablePasscode: (currentPasscode: string) => Promise<boolean>;
   /** Unencrypted pre-vault data is waiting to be moved into the vault (gated). */
@@ -226,6 +238,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   const storeRef = useRef<VaultStore | null>(null);
   const dekRef = useRef<Uint8Array | null>(null);
   const keysRef = useRef<KeyManager | null>(null);
+  const openingRef = useRef<Promise<void> | null>(null);
   if (!keysRef.current && vaultSupported) {
     keysRef.current = new KeyManager(secureKV, nativeRandom, EDITION, DEFAULT_PROFILE_ID);
   }
@@ -244,8 +257,17 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     setAppearancePrefs(DEFAULT_APPEARANCE_PREFS);
   }, []);
 
-  /** Decrypts the vault into memory after a successful unlock. */
-  const openVault = useCallback(async (dek: Uint8Array) => {
+  /** Decrypts the vault into memory after a successful unlock. Concurrent calls share one open. */
+  const openVault = useCallback((dek: Uint8Array): Promise<void> => {
+    if (openingRef.current) return openingRef.current;
+    const run = openVaultOnce(dek).finally(() => {
+      openingRef.current = null;
+    });
+    openingRef.current = run;
+    return run;
+  }, []);
+
+  const openVaultOnce = useCallback(async (dek: Uint8Array) => {
     const keys = keysRef.current!;
     const store = new VaultStore(asyncKV, dek, EDITION, DEFAULT_PROFILE_ID, keys.kid, nativeRandom);
     storeRef.current = store;
@@ -253,13 +275,28 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     try {
       await finishInterruptedMigration(asyncKV, secureKV, store, SECRET_KEYS).catch(() => false);
       const legacy = await detectLegacy(asyncKV, secureKV);
-      const saved = await store.read<CrashPadData>('data');
-      const savedPending = await store.read<PendingChatReply>('pendingReply');
-      const settings = (await store.read<VaultSettings>('settings')) ?? { memoryMachineUrl: '' };
+      const saved = await store.read<unknown>('data');
+      // Never treat damaged saved data as an empty vault: the next save would overwrite it.
+      if (saved !== null && !validateCrashPadData(saved)) throw new VaultContentError('data');
+      const savedPendingRaw = await store.read<unknown>('pendingReply');
+      const savedPending = isPendingChatReply(savedPendingRaw) ? savedPendingRaw : null;
+      const settingsRaw = await store.read<unknown>('settings');
+      const settingsValid = !!settingsRaw && typeof settingsRaw === 'object'
+        && typeof (settingsRaw as VaultSettings).memoryMachineUrl === 'string';
+      const settings: VaultSettings = settingsValid ? settingsRaw as VaultSettings : { memoryMachineUrl: '' };
       const loadedAvatars: AvatarSet = {};
+      const unreadableSlots: string[] = [];
       for (const slot of AVATAR_SLOTS) {
-        const image = await store.read<AvatarImage>(`avatar.${slot}`).catch(() => null);
+        let image: unknown = null;
+        try {
+          image = await store.read<AvatarImage>(`avatar.${slot}`);
+        } catch {
+          unreadableSlots.push(slot);
+          continue;
+        }
+        if (image === null) continue;
         if (isAvatarImage(image)) loadedAvatars[slot] = image;
+        else unreadableSlots.push(slot);
       }
       const prefs = await store.read<AppearancePrefs>('appearancePrefs').catch(() => null);
       avatarsRef.current = loadedAvatars;
@@ -281,11 +318,12 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       setHasMemoryMachineToken(!!token);
       migrationPendingRef.current = pendingMigration;
       setMigrationPending(pendingMigration);
-      if (legacy?.unreadable) {
-        setError('Older unencrypted data on this device could not be read. It was left untouched.');
-      } else {
-        setError(null);
-      }
+      const loadWarnings: string[] = [];
+      if (legacy?.unreadable) loadWarnings.push('Older unencrypted data on this device could not be read. It was left untouched.');
+      if (savedPendingRaw !== null && !savedPending) loadWarnings.push('A reply that was waiting to be saved could not be read. It was left untouched.');
+      if (settingsRaw !== null && !settingsValid) loadWarnings.push('The saved Memory Machine address could not be read. It was left untouched; check it in Link.');
+      if (unreadableSlots.length) loadWarnings.push('Some saved face photos could not be read and are not shown. They were left untouched.');
+      setError(loadWarnings.length ? loadWarnings.join(' ') : null);
       loadedRef.current = true;
       setVaultError(null);
       setVaultState('unlocked');
@@ -299,42 +337,68 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       setVaultState('error');
       setVaultError(cause instanceof VaultDecryptError
         ? 'The vault could not be decrypted on this device. Nothing was changed or deleted.'
-        : 'The vault could not be opened. Nothing was changed or deleted.');
+        : cause instanceof VaultContentError
+          ? 'The saved data in the vault is damaged and could not be loaded. Nothing was changed or deleted. Restore an encrypted backup if this keeps happening.'
+          : 'The vault could not be opened. Nothing was changed or deleted.');
       log.error('vault.open_failed', { error: cause });
     }
   }, []);
 
   // Cold start: find (or create) this profile's vault key, then require unlock.
-  useEffect(() => {
+  const startVault = useCallback(async (isActive: () => boolean = () => true) => {
     if (!vaultSupported) {
       setIsLoading(false);
       return;
     }
-    let active = true;
-    (async () => {
-      try {
-        const keys = keysRef.current!;
-        const mode = await keys.mode();
-        if (!active) return;
-        if (!mode) {
-          // First run: nothing to protect yet. Create the per-profile key and open the empty vault.
-          const dek = await keys.create();
-          setUnlockMode('device');
-          await openVault(dek);
-          return;
-        }
-        setUnlockMode(mode);
-        setVaultState('locked');
-      } catch (cause) {
-        setVaultState('error');
-        setVaultError('Secure key storage is unavailable on this device, so the vault cannot open.');
-        log.error('vault.start_failed', { error: cause });
+    try {
+      const keys = keysRef.current!;
+      const mode = await keys.mode();
+      if (!isActive()) return;
+      if (!mode) {
+        // First run: nothing to protect yet. Create the per-profile key and open the empty vault.
+        const dek = await keys.create();
+        setUnlockMode('device');
+        await openVault(dek);
+        return;
       }
-    })();
+      setUnlockMode(mode);
+      setVaultError(null);
+      setVaultState('locked');
+    } catch (cause) {
+      let mode: UnlockMode | null = null;
+      try {
+        mode = await keysRef.current!.mode();
+      } catch {
+        mode = null;
+      }
+      setUnlockMode(mode);
+      setVaultState('error');
+      setVaultError(mode
+        ? 'The vault could not be opened. Nothing was changed or deleted. Try again.'
+        : 'Secure key storage is unavailable on this device, so the vault cannot open.');
+      log.error('vault.start_failed', { error: cause });
+    }
+  }, [openVault]);
+
+  useEffect(() => {
+    let active = true;
+    void startVault(() => active);
     return () => {
       active = false;
     };
-  }, [openVault]);
+  }, [startVault]);
+
+  const retryVault = useCallback(async () => {
+    setVaultError(null);
+    const mode = unlockMode;
+    if (mode) {
+      // Show the normal lock screen so the user can unlock again.
+      setVaultState('locked');
+      return;
+    }
+    setVaultState('starting');
+    await startVault();
+  }, [unlockMode, startVault]);
 
   const gateRef = useRef<UpdateGate<AiUpdatePayload> | null>(null);
 
@@ -442,7 +506,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
    */
   const persist = useCallback((transform: (current: CrashPadData) => CrashPadData) => {
     const write = queueRef.current.then(async () => {
-      if (!loadedRef.current || !storeRef.current) return false;
+      if (!loadedRef.current || !storeRef.current) {
+        setError('Nothing was saved because the vault is locked. Unlock and try again.');
+        return false;
+      }
       if (migrationPendingRef.current) {
         setError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
         return false;
@@ -475,7 +542,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
   const applyAcceptedUpdate = useCallback(async (update: AiPendingUpdate): Promise<boolean> => {
     const payload = update.payload;
     const store = storeRef.current;
-    if (!store || !loadedRef.current) return false;
+    if (!store || !loadedRef.current) {
+      setError('The change was not applied because the vault is locked. Unlock and try again.');
+      return false;
+    }
     const writeAvatars = async (changes: AvatarChanges) => {
       const next: AvatarSet = { ...avatarsRef.current };
       try {
@@ -528,7 +598,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         return true;
       }
       case 'apiKey': {
-        if (migrationPendingRef.current) return false;
+        if (migrationPendingRef.current) {
+          setError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
+          return false;
+        }
         try {
           if (payload.value) await secureKV.setItem(SECRET_KEYS.apiKey, payload.value);
           else await secureKV.deleteItem(SECRET_KEYS.apiKey);
@@ -542,7 +615,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         }
       }
       case 'memoryMachine': {
-        if (migrationPendingRef.current) return false;
+        if (migrationPendingRef.current) {
+          setMemoryMachineError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
+          return false;
+        }
         try {
           if (payload.clearToken) await secureKV.deleteItem(SECRET_KEYS.memoryMachineToken);
           else if (payload.token) await secureKV.setItem(SECRET_KEYS.memoryMachineToken, payload.token);
@@ -562,11 +638,17 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
         }
       }
       case 'avatar': {
-        if (migrationPendingRef.current) return false;
+        if (migrationPendingRef.current) {
+          setError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
+          return false;
+        }
         return writeAvatars(payload.changes);
       }
       case 'dataAndAvatars': {
-        if (migrationPendingRef.current) return false;
+        if (migrationPendingRef.current) {
+          setError('Move your data into the encrypted vault first (Vault tab). Nothing was saved.');
+          return false;
+        }
         // Faces first: if they fail, the companion data is left unchanged.
         if (!await writeAvatars(payload.avatars)) return false;
         return persist((current) => ({ ...current, ...payload.next }));
@@ -631,7 +713,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
    */
   const propose = useCallback(
     async (source: UpdateSource, target: UpdateTarget, changes: FieldChange[], payload: AiUpdatePayload, title?: string) => {
-      if (!loadedRef.current) return false;
+      if (!loadedRef.current) {
+        setError('Nothing was changed because the vault is locked. Unlock and try again.');
+        return false;
+      }
       const update = gate.stageUpdate({ source, target, title: title ?? TARGET_TITLES[target], changes, payload });
       if (!update) return true;
       const decision = await gate.waitForDecision(update.id);
@@ -672,7 +757,10 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   const saveAppearancePrefs = useCallback(async (prefs: AppearancePrefs) => {
     const store = storeRef.current;
-    if (!store || !loadedRef.current) return false;
+    if (!store || !loadedRef.current) {
+      setError('That setting was not saved because the vault is locked.');
+      return false;
+    }
     try {
       await store.write('appearancePrefs', prefs);
       setAppearancePrefs(prefs);
@@ -722,10 +810,17 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   // Gated one-time migration of pre-vault plaintext data.
   const proposeMigration = useCallback(async () => {
-    if (!loadedRef.current || !migrationPendingRef.current) return false;
+    if (!loadedRef.current || !migrationPendingRef.current) {
+      setError('There is no older data waiting to be moved into the vault.');
+      return false;
+    }
+    // The review box is already open: nothing new to do, and it is visible.
     if (gate.getPending().some((item) => item.payload.kind === 'migration')) return false;
     const snapshot = await detectLegacy(asyncKV, secureKV);
-    if (!snapshot || snapshot.unreadable) return false;
+    if (!snapshot || snapshot.unreadable) {
+      setError('The older unencrypted data on this device could not be read, so the move cannot be reviewed. It was left untouched.');
+      return false;
+    }
     return propose('migration', 'vault', summarizeLegacy(snapshot), { kind: 'migration' });
   }, [gate, propose]);
 
@@ -1002,6 +1097,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
       unlockWithDevice,
       unlockWithPasscode,
       lockNow,
+      retryVault,
       enablePasscode,
       disablePasscode,
       migrationPending,
@@ -1041,7 +1137,7 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
     [
       data, pendingReply, isLoading, error, credentialError, apiKey, memoryMachineUrl, hasMemoryMachineToken,
       memoryMachineError, vaultState, unlockMode, vaultError, vaultNotice, unlockWithDevice, unlockWithPasscode,
-      lockNow, enablePasscode, disablePasscode, migrationPending, proposeMigration, exportEncryptedBackup,
+      lockNow, retryVault, enablePasscode, disablePasscode, migrationPending, proposeMigration, exportEncryptedBackup,
       importEncryptedBackup, importLegacyBackupText, pendingUpdates, acceptUpdate, rejectUpdate, gateNotice,
       clearGateNotice, saveMemoryMachineConnection, clearMemoryMachineToken, testMemoryMachineConnection,
       syncContinuityContext, searchMemoryMachineForTurn, addMessage, savePendingReply, clearPendingReply,

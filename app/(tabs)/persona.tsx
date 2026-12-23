@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Text, TextInput, View, StyleSheet } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Text, TextInput, View, StyleSheet } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
-import { ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
 import { useCrashPad, type PersonaProfile } from '@/data/CrashPadContext';
 import { buildSystemPrompt } from '@/services/chatCompletion';
 import { useColors } from '@/hooks/useColors';
@@ -33,6 +33,10 @@ export default function PersonaScreen() {
   const { data, isLoading, error, savePersona } = useCrashPad();
   const [draft, setDraft] = useState<PersonaProfile>(data.persona);
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+  }, []);
   const previewData = useMemo(() => ({ ...data, persona: draft }), [data, draft]);
 
   useEffect(() => {
@@ -48,7 +52,8 @@ export default function PersonaScreen() {
     const ok = await savePersona({ ...draft, name: draft.name.trim() });
     if (ok) {
       setSaved(true);
-      setTimeout(() => setSaved(false), 2200);
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 2200);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
   };
@@ -110,6 +115,7 @@ export default function PersonaScreen() {
           {error ? <ErrorNotice>{error}</ErrorNotice> : null}
           {saved ? <Text style={[styles.saved, { color: colors.cyan }]}>PROFILE SAVED ON THIS DEVICE</Text> : null}
           <NeonButton label="Save persona" icon="save-outline" color="pink" onPress={() => void save()} disabled={isLoading} />
+          <DisabledHint reason={isLoading ? 'Saving is unavailable while your profile is loading.' : null} />
 
           <View style={[styles.promptCard, { borderColor: colors.border, backgroundColor: colors.surfaceDeep }]}>
             <Text style={[styles.promptLabel, { color: colors.gold }]}>CONVERSATION CONTEXT</Text>
