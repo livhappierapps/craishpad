@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ChromeButton,
+  ChromeDisabledHint,
   ChromeHeading,
   ChromeInput,
   ChromeNotice,
@@ -90,6 +91,7 @@ function VaultLockScreen() {
                 void unlockWithPasscode(passcode).then((ok) => ok && setPasscode('')).finally(() => setBusy(false));
               }}
             />
+            <ChromeDisabledHint reason={!busy && !passcode ? 'Enter your vault passcode to enable Unlock.' : null} />
           </>
         ) : null}
       </ChromePanel>

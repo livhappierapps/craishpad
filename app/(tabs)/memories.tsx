@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
-import { ErrorNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { confirmAction } from '@/services/ui/dialogs';
 import { useCrashPad, type MemoryNote } from '@/data/CrashPadContext';
 import { useColors } from '@/hooks/useColors';
 
@@ -37,6 +38,16 @@ export default function MemoriesScreen() {
     setCategory(item.category);
   };
 
+  const saveBlockedReason = isLoading
+    ? 'Saving is unavailable while your memory bank is loading.'
+    : !title.trim() && !content.trim()
+      ? 'Add a title and the memory text to enable saving.'
+      : !title.trim()
+        ? 'Add a short title to enable saving.'
+        : !content.trim()
+          ? 'Write what should stay remembered to enable saving.'
+          : null;
+
   const commit = async () => {
     if (!title.trim() || !content.trim()) return;
     const ok = await saveMemory(
@@ -50,10 +61,12 @@ export default function MemoriesScreen() {
   };
 
   const confirmDelete = (item: MemoryNote) =>
-    Alert.alert('Delete this memory?', `“${item.title}” will be removed from this device.`, [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Delete', onPress: () => void deleteMemory(item.id) },
-    ]);
+    confirmAction('Delete this memory?', '“' + item.title + '” will be removed from this device.', {
+      confirmLabel: 'Delete',
+      cancelLabel: 'Keep it',
+      destructive: true,
+      onConfirm: () => void deleteMemory(item.id),
+    });
 
   return (
     <Page>
@@ -78,6 +91,7 @@ export default function MemoriesScreen() {
           <TextInput value={content} onChangeText={setContent} placeholder="What should stay remembered?" placeholderTextColor={colors.mutedForeground} multiline textAlignVertical="top" style={[styles.input, styles.multiline, { color: colors.foreground, borderColor: colors.input }]} maxLength={3000} testID="input-memory-content" />
           <TextInput value={category} onChangeText={setCategory} placeholder="Category (optional)" placeholderTextColor={colors.mutedForeground} style={[styles.input, { color: colors.foreground, borderColor: colors.input }]} maxLength={60} testID="input-memory-category" />
           <NeonButton label={editingId ? 'Save changes' : 'Pin this in memory'} icon={editingId ? 'checkmark' : 'add'} color="cyan" onPress={() => void commit()} disabled={!title.trim() || !content.trim() || isLoading} />
+          <DisabledHint reason={saveBlockedReason} />
         </View>
 
         <View style={styles.listHeader}>

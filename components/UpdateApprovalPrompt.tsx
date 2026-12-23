@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { notify } from '@/services/ui/dialogs';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCrashPad, type AiPendingUpdate } from '@/data/CrashPadContext';
 import { useColors } from '@/hooks/useColors';
@@ -159,7 +160,9 @@ export function UpdateApprovalHost() {
 
   useEffect(() => {
     if (!gateNotice) return;
-    Alert.alert('Update not applied', gateNotice, [{ text: 'OK', onPress: clearGateNotice }]);
+    notify('Update not applied', gateNotice);
+    // Clear right away so the same notice can be shown again later; on web Alert never appears.
+    clearGateNotice();
   }, [gateNotice, clearGateNotice]);
 
   if (!current) return null;
