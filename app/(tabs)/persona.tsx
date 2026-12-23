@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Text, TextInput, View, StyleSheet } from 'react-native';
+import { Text, TextInput, View, StyleSheet } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
-import { ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
 import { useCrashPad, type PersonaProfile } from '@/data/CrashPadContext';
 import { buildSystemPrompt } from '@/services/chatCompletion';
 import { useColors } from '@/hooks/useColors';
@@ -110,6 +110,7 @@ export default function PersonaScreen() {
           {error ? <ErrorNotice>{error}</ErrorNotice> : null}
           {saved ? <Text style={[styles.saved, { color: colors.cyan }]}>PROFILE SAVED ON THIS DEVICE</Text> : null}
           <NeonButton label="Save persona" icon="save-outline" color="pink" onPress={() => void save()} disabled={isLoading} />
+          <DisabledHint reason={isLoading ? 'Saving is unavailable while your profile is loading.' : null} />
 
           <View style={[styles.promptCard, { borderColor: colors.border, backgroundColor: colors.surfaceDeep }]}>
             <Text style={[styles.promptLabel, { color: colors.gold }]}>CONVERSATION CONTEXT</Text>

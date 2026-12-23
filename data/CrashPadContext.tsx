@@ -722,10 +722,17 @@ export function CrashPadProvider({ children }: { children: ReactNode }) {
 
   // Gated one-time migration of pre-vault plaintext data.
   const proposeMigration = useCallback(async () => {
-    if (!loadedRef.current || !migrationPendingRef.current) return false;
+    if (!loadedRef.current || !migrationPendingRef.current) {
+      setError('There is no older data waiting to be moved into the vault.');
+      return false;
+    }
+    // The review box is already open: nothing new to do, and it is visible.
     if (gate.getPending().some((item) => item.payload.kind === 'migration')) return false;
     const snapshot = await detectLegacy(asyncKV, secureKV);
-    if (!snapshot || snapshot.unreadable) return false;
+    if (!snapshot || snapshot.unreadable) {
+      setError('The older unencrypted data on this device could not be read, so the move cannot be reviewed. It was left untouched.');
+      return false;
+    }
     return propose('migration', 'vault', summarizeLegacy(snapshot), { kind: 'migration' });
   }, [gate, propose]);
 

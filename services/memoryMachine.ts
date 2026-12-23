@@ -41,6 +41,21 @@ export function normalizeMemoryMachineUrl(value: string) {
   return url.toString().replace(/\/+$/, '');
 }
 
+/** Human-readable reason for a failed Memory Machine response. */
+export function memoryMachineHttpError(status: number): string {
+  // The rebuilt Memory Machine API has no /api/messages/recent or /api/mcp routes (both 404 live),
+  // so a 404/405/410 means this app's sync bridge is not connected to that service.
+  if (status === 404 || status === 405 || status === 410) {
+    return "Memory Machine sync isn't connected yet: the saved address doesn't offer the conversation sync this app uses. Your chat still works without it.";
+  }
+  if (status === 401 || status === 403) {
+    return `Memory Machine refused the saved token (HTTP ${status}). Check or replace the token in Link.`;
+  }
+  if (status === 429) return 'Memory Machine is limiting requests right now (HTTP 429). Wait a moment and try again.';
+  if (status >= 500) return `Memory Machine had a server error (HTTP ${status}). Try again later.`;
+  return `Memory Machine returned HTTP ${status}.`;
+}
+
 async function readWithTimeout<T>(
   url: string,
   init: RequestInit,
@@ -110,7 +125,7 @@ export async function fetchRecentMessages(
   return readWithTimeout(url.toString(), {
     headers: { Authorization: `Bearer ${token}` },
   }, async (response) => {
-    if (!response.ok) throw new Error(`Memory Machine returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(memoryMachineHttpError(response.status));
     return parseRecentMessages(await response.json());
   });
 }
@@ -179,7 +194,7 @@ export async function searchMemories(baseUrl: string, token: string, query: stri
       params: { name: 'search_memories', arguments: { query: query.trim(), limit: 5 } },
     }),
   }, async (response) => {
-    if (!response.ok) throw new Error(`Memory Machine returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(memoryMachineHttpError(response.status));
     const payload = parseMcpResponse(await response.text());
     if (payload.error) throw new Error(payload.error.message || 'Memory search failed.');
     if (!payload.result) throw new Error('Memory Machine returned no search result.');

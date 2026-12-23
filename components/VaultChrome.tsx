@@ -159,6 +159,17 @@ export function ChromeInput(props: TextInputProps) {
   return <TextInput placeholderTextColor={c.steel400} {...props} style={[styles.input, props.style]} />;
 }
 
+/** Explains why a nearby vault button is disabled ("No button does nothing" rule). */
+export function ChromeDisabledHint({ reason }: { reason: string | null | undefined }) {
+  if (!reason) return null;
+  return (
+    <View style={styles.disabledHint} accessibilityLiveRegion="polite">
+      <Ionicons name="information-circle-outline" size={14} color={c.textMuted} />
+      <Text style={styles.disabledHintText}>{reason}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
@@ -199,4 +210,6 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: c.steel500, borderTopColor: c.bevelDark, borderRadius: 10, backgroundColor: c.steel950,
     color: c.text, paddingHorizontal: 12, paddingVertical: 10, fontFamily: 'Inter_400Regular', fontSize: 14,
   },
+  disabledHint: { flexDirection: 'row', alignItems: 'flex-start', gap: 5, paddingHorizontal: 3 },
+  disabledHintText: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 11, lineHeight: 15, color: c.textMuted },
 });

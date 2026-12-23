@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import {
   ChromeButton,
+  ChromeDisabledHint,
   ChromeHeading,
   ChromeInput,
   ChromeNotice,
@@ -10,6 +11,7 @@ import {
   ChromeText,
 } from '@/components/VaultChrome';
 import { vaultChrome as c } from '@/constants/vaultChrome';
+import { confirmAction } from '@/services/ui/dialogs';
 import { useCrashPad } from '@/data/CrashPadContext';
 import { isEncryptedBackupText, passphraseProblem } from '@/services/vault/backupCrypto';
 import { pickBackupFile, shareEncryptedBackup } from '@/services/vault/backupFile';
@@ -61,6 +63,9 @@ export default function VaultScreen() {
     setBusy(true);
     try {
       await task();
+    } catch (cause) {
+      // Never let a vault button fail silently.
+      say(cause instanceof Error && cause.message ? cause.message : 'That action could not be completed. Nothing was changed.', true);
     } finally {
       setBusy(false);
     }
@@ -84,7 +89,11 @@ export default function VaultScreen() {
   const chooseFile = () => run(async () => {
     try {
       const text = await pickBackupFile();
-      if (text) {
+      if (text === null) {
+        say('NO FILE WAS CHOSEN. NOTHING WAS LOADED OR CHANGED.');
+      } else if (!text.trim()) {
+        say('That file is empty, so there is nothing to restore.', true);
+      } else {
         setImportText(text);
         say(isEncryptedBackupText(text) ? 'ENCRYPTED BACKUP LOADED. ENTER ITS PASSPHRASE.' : 'OLDER UNENCRYPTED BACKUP LOADED.');
       }
@@ -103,8 +112,11 @@ export default function VaultScreen() {
       setImportText('');
       setImportPass('');
       say('BACKUP RESTORED INTO THE VAULT.');
+    } else if (error || vaultError) {
+      // The specific reason is shown in the red notice above.
+      say('Nothing was restored. See the error above.', true);
     } else {
-      say('Nothing was restored.', true);
+      say('Nothing was restored: the restore was not accepted, so your vault is unchanged.', true);
     }
   });
 
@@ -115,6 +127,8 @@ export default function VaultScreen() {
       setNewPasscode('');
       setNewPasscode2('');
       say('VAULT PASSCODE ON. IF YOU FORGET IT, ONLY AN ENCRYPTED BACKUP CAN RESTORE YOUR DATA.');
+    } else {
+      say('The vault passcode was not turned on. See the error above.', true);
     }
   });
 
@@ -122,18 +136,35 @@ export default function VaultScreen() {
     if (await disablePasscode(currentPasscode)) {
       setCurrentPasscode('');
       say('VAULT PASSCODE OFF. THE VAULT NOW UNLOCKS WITH THE DEVICE LOCK.');
+    } else {
+      say('The vault passcode was not turned off. See the error above.', true);
     }
   });
 
   const confirmClear = () =>
-    Alert.alert(
+    confirmAction(
       'Clear this device’s saved data?',
       'This also removes the face and mood photos. You will see exactly what is removed and must Accept it. Make an encrypted backup first if you may want this data later.',
-      [
-        { text: 'Keep data', style: 'cancel' },
-        { text: 'Review clearing', onPress: () => void clearData().then((ok) => ok && say('LOCAL DATA CLEARED')) },
-      ],
+      {
+        confirmLabel: 'Review clearing',
+        cancelLabel: 'Keep data',
+        destructive: true,
+        onConfirm: () => void run(async () => {
+          if (await clearData()) say('LOCAL DATA CLEARED');
+          else say('NOTHING WAS CLEARED. YOUR SAVED DATA IS UNCHANGED.', true);
+        }),
+      },
     );
+
+  const busyReason = busy ? 'Please wait: another vault action is still finishing.' : null;
+  const exportBlockedReason = busyReason
+    ?? (migrationPending ? 'Move your older data into the vault first (see “Move into the vault” above).' : null)
+    ?? (!exportPass ? 'Enter a backup passphrase above to enable this button.' : null);
+  const restoreBlockedReason = busyReason
+    ?? (!importText.trim() ? 'Choose a backup file or paste backup text above to enable this button.' : null)
+    ?? (encryptedImport && !importPass ? 'Enter the passphrase for this encrypted backup to enable this button.' : null);
+  const removePasscodeBlockedReason = busyReason ?? (!currentPasscode ? 'Enter your current vault passcode to enable this button.' : null);
+  const setPasscodeBlockedReason = busyReason ?? (!newPasscode ? 'Enter a new vault passcode to enable this button.' : null);
 
   return (
     <LinearGradient colors={c.backdrop} style={styles.flex}>
@@ -155,7 +186,8 @@ export default function VaultScreen() {
               <ChromeText>
                 This device has data from an earlier build that is not encrypted. It is shown read-only until you move it into the vault. You will see what moves and must Accept; the unencrypted copy is deleted only after the encrypted copy is verified.
               </ChromeText>
-              <ChromeButton label="Review the move" icon="shield-checkmark-outline" accent="purpleGold" disabled={busy} onPress={() => void retryMigration()} />
+              <ChromeButton label="Review the move" icon="shield-checkmark-outline" accent="purpleGold" disabled={busy} onPress={() => void run(async () => { await retryMigration(); })} />
+              <ChromeDisabledHint reason={busyReason} />
             </ChromePanel>
           ) : null}
 
@@ -175,6 +207,7 @@ export default function VaultScreen() {
             <ChromeInput value={exportPass} onChangeText={setExportPass} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Backup passphrase" accessibilityLabel="Backup passphrase" />
             <ChromeInput value={exportPass2} onChangeText={setExportPass2} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Repeat passphrase" accessibilityLabel="Repeat backup passphrase" />
             <ChromeButton label="Create encrypted backup…" icon="share-outline" accent="purpleGold" disabled={busy || migrationPending || !exportPass} onPress={() => void exportBackup()} testID="vault-export" />
+            <ChromeDisabledHint reason={exportBlockedReason} />
           </ChromePanel>
 
           <ChromePanel>
@@ -183,6 +216,7 @@ export default function VaultScreen() {
               Choose a .cpbackup file (or an older unencrypted backup from an earlier build). Restoring shows exactly what changes and needs your Accept.
             </ChromeText>
             <ChromeButton label="Choose backup file…" icon="folder-open-outline" accent="pinkTurquoise" disabled={busy} onPress={() => void chooseFile()} testID="vault-import-file" />
+            <ChromeDisabledHint reason={busyReason} />
             <ChromeInput
               value={importText}
               onChangeText={(text) => { setImportText(text); say(''); }}
@@ -205,6 +239,7 @@ export default function VaultScreen() {
               disabled={busy || !importText.trim() || (encryptedImport && !importPass)}
               onPress={() => void restore()}
             />
+            <ChromeDisabledHint reason={restoreBlockedReason} />
           </ChromePanel>
 
           <ChromePanel>
@@ -214,6 +249,7 @@ export default function VaultScreen() {
                 <ChromeText muted>The vault needs your passcode to open. Enter it to switch back to the device lock.</ChromeText>
                 <ChromeInput value={currentPasscode} onChangeText={setCurrentPasscode} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Current passcode" accessibilityLabel="Current vault passcode" />
                 <ChromeButton label="Turn off vault passcode" icon="key-outline" accent="pinkTurquoise" disabled={busy || !currentPasscode} onPress={() => void removePasscode()} />
+                <ChromeDisabledHint reason={removePasscodeBlockedReason} />
               </>
             ) : (
               <>
@@ -223,6 +259,7 @@ export default function VaultScreen() {
                 <ChromeInput value={newPasscode} onChangeText={setNewPasscode} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder={`New passcode (${MIN_PASSCODE_LENGTH}+ characters)`} accessibilityLabel="New vault passcode" />
                 <ChromeInput value={newPasscode2} onChangeText={setNewPasscode2} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Repeat passcode" accessibilityLabel="Repeat vault passcode" />
                 <ChromeButton label="Turn on vault passcode" icon="key-outline" accent="purpleGold" disabled={busy || !newPasscode} onPress={() => void setPasscode()} />
+                <ChromeDisabledHint reason={setPasscodeBlockedReason} />
               </>
             )}
           </ChromePanel>
@@ -241,7 +278,12 @@ export default function VaultScreen() {
               testID="input-conversation-vault"
             />
             <Text style={styles.counter}>{vaultDraft.length.toLocaleString()} characters</Text>
-            <ChromeButton label="Save notes" icon="save-outline" accent="pinkTurquoise" disabled={busy} onPress={() => void saveConversationVault(vaultDraft).then((ok) => ok && say('CONVERSATION NOTES SAVED'))} />
+            <ChromeButton label="Save notes" icon="save-outline" accent="pinkTurquoise" disabled={busy} onPress={() => void run(async () => {
+              if (await saveConversationVault(vaultDraft)) say('CONVERSATION NOTES SAVED');
+              else if (vaultDraft === data.conversationVault) say('NOTHING TO SAVE: THE NOTES ARE UNCHANGED.');
+              else say('CONVERSATION NOTES NOT SAVED. THEY ARE UNCHANGED.', true);
+            })} />
+            <ChromeDisabledHint reason={busyReason} />
           </ChromePanel>
 
           <ChromePanel>

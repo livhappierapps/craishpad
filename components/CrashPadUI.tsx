@@ -88,6 +88,18 @@ export function NeonButton({
   );
 }
 
+/** Explains why a nearby button is disabled ("No button does nothing" rule). Renders nothing when reason is empty. */
+export function DisabledHint({ reason }: { reason: string | null | undefined }) {
+  const colors = useColors();
+  if (!reason) return null;
+  return (
+    <View style={styles.disabledHint} accessibilityLiveRegion="polite">
+      <Ionicons name="information-circle-outline" size={14} color={colors.mutedForeground} />
+      <Text style={[styles.disabledHintText, { color: colors.mutedForeground }]}>{reason}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   page: { flex: 1 },
   safe: { flex: 1 },
@@ -131,4 +143,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   buttonText: { fontFamily: 'Inter_600SemiBold', fontSize: 13, letterSpacing: 0.2 },
+  disabledHint: { flexDirection: 'row', alignItems: 'flex-start', gap: 5, paddingHorizontal: 3 },
+  disabledHintText: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 11, lineHeight: 15 },
 });

@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
-import { ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { DisabledHint, ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
+import { confirmAction } from '@/services/ui/dialogs';
 import { useCrashPad } from '@/data/CrashPadContext';
 import { FLAGS } from '@/constants/edition';
 import { canUseCustomApiBase, resolveChatEndpoint } from '@/services/providers/registry';
@@ -72,10 +73,12 @@ export default function LinkScreen() {
   };
 
   const confirmRemoveKey = () =>
-    Alert.alert('Remove the saved API key?', 'This deletes the key from this device. It is not included in backups.', [
-      { text: 'Keep key', style: 'cancel' },
-      { text: 'Remove key', onPress: () => void clearApiKey() },
-    ]);
+    confirmAction('Remove the saved API key?', 'This deletes the key from this device. It is not included in backups.', {
+      confirmLabel: 'Remove key',
+      cancelLabel: 'Keep key',
+      destructive: true,
+      onConfirm: () => void clearApiKey(),
+    });
 
   const saveMemoryLink = async () => {
     setMemorySaved(false);
@@ -103,10 +106,25 @@ export default function LinkScreen() {
   };
 
   const confirmRemoveMemoryToken = () =>
-    Alert.alert('Remove the Memory Machine token?', 'This removes the saved token from this device.', [
-      { text: 'Keep token', style: 'cancel' },
-      { text: 'Remove token', onPress: () => void clearMemoryMachineToken() },
-    ]);
+    confirmAction('Remove the Memory Machine token?', 'This removes the saved token from this device.', {
+      confirmLabel: 'Remove token',
+      cancelLabel: 'Keep token',
+      destructive: true,
+      onConfirm: () => void clearMemoryMachineToken(),
+    });
+
+  const saveBlockedReason = !secureStorageAvailable
+    ? 'Saving is unavailable here: secure storage only works in the native iOS or Android app.'
+    : isLoading
+      ? 'Saving is unavailable while your saved settings are loading.'
+      : null;
+  const testBlockedReason = !memoryMachineUrl && !hasMemoryMachineToken
+    ? 'Save the Memory Machine address and token above to enable this test.'
+    : !memoryMachineUrl
+      ? 'Save the Memory Machine address above to enable this test.'
+      : !hasMemoryMachineToken
+        ? 'Save a Memory Machine token above to enable this test.'
+        : null;
 
   return (
     <Page>
@@ -204,6 +222,7 @@ export default function LinkScreen() {
 
           {saved ? <Text style={[styles.saved, { color: colors.cyan }]}>LINK SETTINGS SAVED</Text> : null}
           <NeonButton label="Save link settings" icon="save-outline" color="gold" onPress={() => void save()} disabled={isLoading || !secureStorageAvailable} />
+          <DisabledHint reason={saveBlockedReason} />
           {hasApiKey ? <NeonButton label="Remove saved API key" icon="key-outline" color="pink" onPress={confirmRemoveKey} /> : null}
         </View>
 
@@ -260,6 +279,7 @@ export default function LinkScreen() {
               onPress={() => void saveMemoryLink()}
               disabled={isLoading || !secureStorageAvailable}
             />
+            <DisabledHint reason={saveBlockedReason} />
             <NeonButton
               label={memoryTesting ? 'Testing connection…' : 'Test Memory Machine connection'}
               icon="pulse-outline"
@@ -267,6 +287,7 @@ export default function LinkScreen() {
               onPress={() => void testMemoryLink()}
               disabled={memoryTesting || !memoryMachineUrl || !hasMemoryMachineToken}
             />
+            <DisabledHint reason={memoryTesting ? null : testBlockedReason} />
             {hasMemoryMachineToken ? (
               <NeonButton label="Remove saved Memory Machine token" icon="key-outline" color="pink" onPress={confirmRemoveMemoryToken} />
             ) : null}
