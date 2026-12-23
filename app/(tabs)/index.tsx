@@ -163,6 +163,8 @@ export default function ChatScreen() {
     const localSave = await addMessage('user', content);
     if (!localSave) {
       setBusy(false);
+      // persist() reports storage failures itself; make sure the user always sees a reason.
+      setRequestError((current) => current || 'Your message was not saved, so nothing was sent. Your text is still in the box.');
       return;
     }
     setDraft('');

@@ -75,6 +75,9 @@ async function readWithTimeout<T>(
     if (controller.signal.aborted) {
       throw new Error('Memory Machine took too long to respond. Try again.');
     }
+    if (cause instanceof TypeError) {
+      throw new Error('Could not reach Memory Machine. Check the address and your internet connection.');
+    }
     throw cause;
   } finally {
     clearTimeout(timeout);

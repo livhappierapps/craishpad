@@ -16,6 +16,7 @@ export default function MemoriesScreen() {
   const [content, setContent] = useState('');
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
+  const [formError, setFormError] = useState('');
 
   const memories = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -50,6 +51,12 @@ export default function MemoriesScreen() {
 
   const commit = async () => {
     if (!title.trim() || !content.trim()) return;
+    setFormError('');
+    // Editing a memory that was deleted meanwhile would otherwise "save" nothing and look successful.
+    if (editingId && !data.memories.some((item) => item.id === editingId)) {
+      setFormError('That memory no longer exists, so the changes were not saved. Cancel the edit to add it as a new memory.');
+      return;
+    }
     const ok = await saveMemory(
       { title: title.trim(), content: content.trim(), category: category.trim() || 'Personal', pinned: editingId ? data.memories.find((item) => item.id === editingId)?.pinned ?? false : false },
       editingId,
@@ -77,6 +84,7 @@ export default function MemoriesScreen() {
       >
         <PageHeading eyebrow="MEMORY BANK // LOCAL" title="Keep the good stuff." detail="Save the details you want carried forward between conversations." accent="cyan" />
         {error ? <ErrorNotice>{error}</ErrorNotice> : null}
+        {formError ? <ErrorNotice>{formError}</ErrorNotice> : null}
 
         <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.formTitleRow}>

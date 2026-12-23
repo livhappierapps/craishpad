@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, TextInput, View, StyleSheet } from 'react-native';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { DisabledHint, ErrorNotice, LocalNotice, NeonButton, Page, PageHeading } from '@/components/CrashPadUI';
@@ -33,6 +33,10 @@ export default function PersonaScreen() {
   const { data, isLoading, error, savePersona } = useCrashPad();
   const [draft, setDraft] = useState<PersonaProfile>(data.persona);
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+  }, []);
   const previewData = useMemo(() => ({ ...data, persona: draft }), [data, draft]);
 
   useEffect(() => {
@@ -48,7 +52,8 @@ export default function PersonaScreen() {
     const ok = await savePersona({ ...draft, name: draft.name.trim() });
     if (ok) {
       setSaved(true);
-      setTimeout(() => setSaved(false), 2200);
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 2200);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
   };

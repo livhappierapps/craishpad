@@ -24,6 +24,9 @@ export interface StreamResult {
   complete: boolean;
 }
 
+/** Give up if the endpoint sends no response, or no new data, for this long. */
+export const STREAM_IDLE_TIMEOUT_MS = 60_000;
+
 export class StreamError extends Error {
   constructor(message: string, readonly partial: string) {
     super(message);
@@ -47,6 +50,7 @@ function defaultFetch(): FetchLike {
  */
 export async function streamChatCompletion({
   apiBase, model, apiKey, systemPrompt, messages, onDelta, signal, flags = FLAGS, fetchImpl,
+  idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
 }: {
   apiBase: string;
   model: string;
@@ -57,13 +61,40 @@ export async function streamChatCompletion({
   signal?: AbortSignal;
   flags?: Pick<EditionFlags, 'allowedProviders' | 'customApiBaseAllowed'>;
   fetchImpl?: FetchLike;
+  idleTimeoutMs?: number;
 }): Promise<StreamResult> {
   const endpoint = resolveChatEndpoint(apiBase, flags);
   if (!model.trim()) throw new Error('Add a model ID in Link before starting a chat.');
   if (!apiKey) throw new Error('Save an API key securely in Link before starting a chat.');
   const doFetch = fetchImpl ?? defaultFetch();
 
+  // Watchdog: a hung connection or a stalled stream must fail loudly, not spin forever.
+  const watchdog = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      watchdog.abort();
+    }, idleTimeoutMs);
+  };
+  const forwardAbort = () => watchdog.abort();
+  if (signal?.aborted) watchdog.abort();
+  else signal?.addEventListener('abort', forwardAbort);
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardAbort);
+  };
+  const timeoutError = (partial: string) => new StreamError(
+    partial
+      ? 'The model stopped sending data. The text received so far is kept.'
+      : 'The model did not respond in time. Check the connection and try again.',
+    partial,
+  );
+
   let response: Awaited<ReturnType<FetchLike>>;
+  arm();
   try {
     response = await doFetch(endpoint, {
       method: 'POST',
@@ -77,22 +108,31 @@ export async function streamChatCompletion({
         stream: true,
         messages: [{ role: 'system', content: systemPrompt }, ...toModelMessages(messages)],
       }),
-      signal,
+      signal: watchdog.signal,
     });
   } catch (cause) {
+    cleanup();
     if (signal?.aborted) return { text: '', complete: false };
+    if (timedOut) throw timeoutError('');
     throw new Error('Could not reach the configured model endpoint. Check the connection and API base URL.');
   }
 
   if (!response.ok) {
-    let message = `Model request failed (HTTP ${response.status}).`;
+    let message = response.status === 401 || response.status === 403
+      ? `The model endpoint refused the API key (HTTP ${response.status}). Check the key in Link.`
+      : response.status === 429
+        ? 'The model endpoint is limiting requests or the account is out of credit (HTTP 429). Wait and try again, or check your provider account.'
+        : response.status >= 500
+          ? `The model endpoint had a server error (HTTP ${response.status}). Try again later.`
+          : `Model request failed (HTTP ${response.status}).`;
     try {
       const body = JSON.parse(await response.text()) as Record<string, any>;
       const serverError = typeof body.error === 'object' ? body.error?.message : body.error;
-      if (typeof serverError === 'string') message = redact(serverError, apiKey);
+      if (typeof serverError === 'string' && serverError.trim()) message = `${redact(serverError, apiKey)} (HTTP ${response.status})`;
     } catch {
       // keep the generic message
     }
+    cleanup();
     throw new Error(message);
   }
 
@@ -119,7 +159,10 @@ export async function streamChatCompletion({
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) parser.push(decoder.decode(value));
+        if (value) {
+          arm();
+          parser.push(decoder.decode(value));
+        }
         if (streamError) break;
       }
       parser.push(decoder.decode(new Uint8Array(), true));
@@ -128,10 +171,17 @@ export async function streamChatCompletion({
     }
     parser.end();
   } catch (cause) {
+    cleanup();
     if (signal?.aborted) return { text: raw, complete: false };
+    if (timedOut) throw timeoutError(raw);
     throw new StreamError('The reply stream was cut off. The text received so far is kept.', raw);
   }
+  cleanup();
   if (streamError) throw new StreamError(streamError, raw);
   if (!raw.trim()) throw new StreamError('The model returned an empty reply.', raw);
+  // The connection closed without [DONE] or a finish reason: the reply was cut off.
+  if (!complete && raw.trim()) {
+    throw new StreamError('The reply was cut off before it finished. The text received so far is kept.', raw);
+  }
   return { text: raw, complete };
 }

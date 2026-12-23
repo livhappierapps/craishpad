@@ -62,9 +62,26 @@ export class KeyManager {
     return mode === 'device' || mode === 'passcode' ? mode : null;
   }
 
-  /** First run: create a random DEK in device mode. Refuses to overwrite an existing key. */
+  /**
+   * First run: create a random DEK in device mode. Refuses to overwrite an existing key.
+   * If a previous first run was interrupted after writing the key but before writing the
+   * mode marker, the existing key is kept and the marker restored, so data already
+   * encrypted under that key stays readable.
+   */
   async create(): Promise<Uint8Array> {
     if (await this.mode()) throw new Error('A vault key already exists for this profile.');
+    const existingDek = await this.secure.getItem(this.names.dek);
+    if (existingDek) {
+      const dek = fromBase64(existingDek);
+      if (dek.length !== KEY_BYTES) throw new Error('The vault key on this device is damaged.');
+      await this.secure.setItem(this.names.mode, 'device');
+      return dek;
+    }
+    if (await this.secure.getItem(this.names.wrapped)) {
+      // A passcode-wrapped key exists but its mode marker is gone: restore passcode mode.
+      await this.secure.setItem(this.names.mode, 'passcode');
+      throw new Error('The vault lock mode was restored. Unlock with your vault passcode.');
+    }
     const dek = this.random(KEY_BYTES);
     if (dek.length !== KEY_BYTES) throw new Error('Random source returned the wrong key length.');
     await this.secure.setItem(this.names.dek, toBase64(dek));
